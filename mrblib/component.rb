@@ -923,13 +923,19 @@ module Funicular
       depth = router&.current_layouts&.index(self.class)
       return unless router && depth
 
+      # __route__ is the path with its query: a change of the query alone
+      # must reach the page through every layout.
       nested = router.current_layouts[depth + 1]
-      return component(nested, preserve: true, __route__: router.current_path) if nested
+      return component(nested, preserve: true, __route__: router.current_location) if nested
 
       route = router.current_route
       return unless route
 
-      component(route[0], route[1])
+      # The path decides which page is mounted: the key makes a new page
+      # when the path changes (/drawings/1 -> /drawings/2), and preserve
+      # keeps the page when only the query changes (?open=1 -> ?open=2).
+      # The kept page renders with the new props.
+      component(route[0], route[1].merge(preserve: true, key: "page:#{router.current_path}"))
     end
 
     def form_for(model_key, options = {}, &block)

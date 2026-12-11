@@ -38,6 +38,7 @@ stay free of browser-only calls on any server code path
 | `patcher.rb`                                            | `Patcher.apply(dom, patches)` -- apply patches to the real DOM                                  |
 | `html_serializer.rb`                                    | `VDOM::HTMLSerializer` -- VDOM to HTML string (used by SSR)                                     |
 | `router.rb`                                             | Client-side router, route DSL, per-runtime route helper object, History API                     |
+| `query.rb`                                              | `Funicular::Query` -- read and write a query string with the Rails parameter names              |
 | `model.rb`                                              | Object-REST Mapper (`all`/`find`/`create`/`update`/`destroy`, path expansion, 422 to `errors`, conditional GET against the replica) + local query API (`storage`/`refresh`, associations, `migrate` blocks) |
 | `db.rb`                                                 | `Funicular::DB`: local SQLite databases, DDL derivation, snapshot persistence, change events, `wipe` |
 | `relation.rb`                                           | Lazy chainable Relation and SQL builder for local queries                                       |
@@ -95,6 +96,19 @@ The `Differ` decides if a child component is the same child:
   render, so it does not tell if the child is the same.
 - Equal props (a `Method` from `method(:name)` is equal in each render) do
   nothing.
+
+The router reads the path and the query of the location separately. The path
+selects the route, and the route selects the page. The query is data for that
+page: `Funicular::Query.parse` reads it, and the result joins the props of the
+page. A value of the path wins over a query value of the same name. All query
+values are Strings; `ids[]=1` gives an Array and `f[a]=1` gives a Hash.
+
+A navigation to another path makes a new page. A navigation that changes only
+the query keeps the page instance and its state. A page without a layout gets
+the new props and one `patch` round. Under layouts, the root gets the new
+location as `__route__`, and `outlet` mounts the page with `preserve: true`
+and a `key:` made from the path. `component_will_update` and
+`component_updated` run in both cases.
 
 Inside `render` (zero-arity as of 0.4.0), `self` is the component, so the
 DSL is bareword: HTML is authored as `div`, custom elements as
@@ -396,6 +410,9 @@ component's VDOM, and serializes it with `HTMLSerializer`. The state is also
 embedded as `window.__FUNICULAR_STATE__` so the browser can hydrate the markup
 rather than rebuild it. Keep `render` deterministic and free of browser-only
 calls so the same code is safe on both sides.
+
+Pass `request.fullpath` as `path:` when a page reads the query. The query then
+joins the props on the server as it does in the browser.
 
 ## Development
 

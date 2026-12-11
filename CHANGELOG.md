@@ -46,6 +46,21 @@
   runs for a click on the link. A listener that needs these clicks (one on
   `document` that closes a menu) does not get them: pass
   `stop_propagation: false` to the link.
+- The query string of the location is part of a page's props:
+  `/drawings?open=2` gives `props[:open] == "2"`. A page that read a prop
+  with the name of a query key gets a String there now. A value of the
+  path wins over a query value of the same name.
+- A Model GET writes an Array parameter as `ids[]=1&ids[]=2` and a Hash
+  parameter as `f[status]=done` (the Rails parameter names). An Array was
+  `ids=1&ids=2`, of which Rails reads the last value only, and a Hash was
+  its `inspect` text. A `nil` parameter is not written; it was the bare
+  key.
+- A page under a layout has `props[:preserve] == true`. `outlet` sets it
+  to keep the page when only the query changes.
+- Under a layout, each path has its own page instance. Two paths with the
+  same component class and equal props kept one instance before.
+- A component that is the root of its parent's render is replaced when
+  its `key:` changes, `preserve: true` or not.
 - An `onclick:` passed to `link_to` or `button_to` runs before the
   navigation or the request. It was dropped without a trace.
 - A handler does not run on a component that is no longer mounted. An
@@ -54,6 +69,15 @@
 
 ### Added
 
+- Router: a route helper takes a Hash for the query:
+  `routes.drawings_path(open: 2)` is `/drawings?open=2`, and
+  `routes.drawing_path(1, tab: "bom")` is `/drawings/1?tab=bom`.
+  `Router#current_search` and `Router#current_location` tell the query
+  and the path with its query.
+- `Funicular::Query.parse`, `build` and `append` read and write a query
+  string with the Rails parameter names (`ids[]`, `f[status]`).
+- `Funicular::SSR.render(path:)` takes a path with a query
+  (`request.fullpath`), and the query joins the props as in the browser.
 - `stop_propagation:` on an element keeps its events from the handlers of
   the ancestors: `button(onclick: -> { remove(row) }, stop_propagation:
   true)`. `true` stops every event the element has a handler for; a Symbol
@@ -175,6 +199,12 @@
   its own. An error status with no `error` key in the body reports
   `{"error" => "HTTP 500"}`; it looked like a success. The session check
   of every other request applies to it too.
+- A navigation that changes only the query (`/drawings?open=1` to
+  `/drawings?open=2`, by `link_to`, `navigate` or the back button)
+  renders the page. The router compared the path alone and did nothing,
+  so the address bar and the page disagreed. The page keeps its instance
+  and its state, and it renders with the new props; a navigation to
+  another path makes a new page, as before.
 - A click on a `link_to` in an element with an `onclick` ran both
   handlers, in no fixed order: the handler of the row ran on a component
   that the navigation had unmounted (`NoMethodError` on its state), or it

@@ -99,6 +99,14 @@ class ModelCallbackTest < Picotest::Test
     assert_equal([["GET", "/posts?page=2&q=hello+world", nil]], $http_calls)
   end
 
+  # The Rails parameter names: ids[]=1&ids[]=2 and f[status]=done, with
+  # the brackets percent-encoded. A nil value is not written.
+  def test_all_writes_array_and_hash_params_as_rails_reads_them
+    $http_response = ok_response([])
+    CallbackPost.all(ids: [1, 2], f: { status: "done" }, none: nil) { |r, e| }
+    assert_equal([["GET", "/posts?ids%5B%5D=1&ids%5B%5D=2&f%5Bstatus%5D=done", nil]], $http_calls)
+  end
+
   def test_all_without_params_has_no_query_string
     $http_response = ok_response([])
     CallbackPost.all { |r, e| }

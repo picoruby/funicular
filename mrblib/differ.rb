@@ -210,6 +210,12 @@ module Funicular
         if old_node.component_class != new_node.component_class
           return [Patch.replace(new_node, old_node)]
         end
+        # Another key is another child, preserve or not. In a list of
+        # children the keys are matched before this point; this covers a
+        # component that is the root of its parent's render.
+        if old_node.key != new_node.key
+          return [Patch.replace(new_node, old_node)]
+        end
 
         # The props in two groups. A Proc (a lambda written in render) is
         # a new object in each render, so it tells nothing about the

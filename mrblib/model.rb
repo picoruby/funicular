@@ -1340,8 +1340,9 @@ module Funicular
       endpoint = __endpoint(endpoint_name)
       expanded = __expand_path(endpoint["path"], params, nil, "#{to_s}.all")
       path = expanded[0]
-      query = __query_params(params, expanded[1])
-      path = "#{path}?#{URI.encode_www_form(query)}" unless query.empty?
+      # Funicular::Query writes the Rails parameter names: an Array as
+      # ids[]=1&ids[]=2, a Hash as f[status]=done.
+      path = Funicular::Query.append(path, __query_params(params, expanded[1]))
       __fetch_collection(path, true, &block)
     end
 
@@ -1410,8 +1411,7 @@ module Funicular
       endpoint = __endpoint(endpoint_name)
       expanded = __expand_path(endpoint["path"], path_params, id, "#{to_s}.find")
       path = expanded[0]
-      query = __query_params(path_params, expanded[1])
-      path = "#{path}?#{URI.encode_www_form(query)}" unless query.empty?
+      path = Funicular::Query.append(path, __query_params(path_params, expanded[1]))
       __fetch_record(path, model_class || self, true, &block)
     end
 

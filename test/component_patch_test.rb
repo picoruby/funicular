@@ -755,4 +755,150 @@ class ComponentPatchTest < Picotest::Test
     # The component is left usable.
     assert_equal(false, updating(runaway))
   end
+
+  # ---- a navigation that changes only the query ----
+
+  def define_query_components
+    return if Object.const_defined?(:CptQueryPage)
+
+    # A page that shows a prop from the query and keeps a count in its
+    # state. $cpt_pages has every instance that was made.
+    Object.const_set(:CptQueryPage, Class.new(Funicular::Component))
+    CptQueryPage.class_eval do
+      def initialize_state
+        $cpt_pages << self
+        { count: 0 }
+      end
+
+      def component_updated
+        $cpt_log << [:updated, props[:open]]
+      end
+
+      def component_unmounted
+        $cpt_log << :unmounted
+      end
+
+      def render
+        div do
+          span(id: "open") { props[:open].to_s }
+          span(id: "id") { props[:id].to_s }
+          span(id: "count") { state[:count].to_s }
+        end
+      end
+    end
+
+    Object.const_set(:CptShell, Class.new(Funicular::Component))
+    CptShell.class_eval do
+      def render
+        div do
+          h1(id: "shell") { "shell" }
+          outlet
+        end
+      end
+    end
+
+    # A layout whose render is the outlet alone: the page is the root of
+    # the render, not one of a list of children.
+    Object.const_set(:CptBareShell, Class.new(Funicular::Component))
+    CptBareShell.class_eval do
+      def render
+        outlet
+      end
+    end
+  end
+
+  # A router on the fake DOM. location and history are what the router
+  # reads and writes in navigate.
+  def query_router
+    define_query_components
+    $cpt_pages = []
+    JS.global.eval(<<~JS)
+      globalThis.location = { pathname: '/', search: '' };
+      globalThis.history = {
+        pushState: function (state, title, url) {
+          const cut = url.indexOf('?');
+          globalThis.location = {
+            pathname: cut < 0 ? url : url.slice(0, cut),
+            search: cut < 0 ? '' : url.slice(cut)
+          };
+        }
+      };
+    JS
+    Funicular::Router.new(JS.global.eval("document.body"))
+  end
+
+  def check_query_navigation(router)
+    router.navigate("/drawings?open=1")
+    wait(20)
+    page = $cpt_pages[0]
+    assert_equal("1", text_of("open"))
+    page.patch(count: 5)
+    assert_equal("5", text_of("count"))
+    $cpt_log.clear
+
+    # Only the query changes: the same page, with its state.
+    router.navigate("/drawings?open=2")
+    wait(20)
+    assert_equal(1, $cpt_pages.size)
+    assert_equal("2", text_of("open"))
+    assert_equal("5", text_of("count"))
+    assert_equal("2", page.props[:open])
+    assert_equal([[:updated, "2"]], $cpt_log)
+    assert(page.equal?(router.current_component))
+
+    # The query goes away.
+    router.navigate("/drawings")
+    wait(20)
+    assert_equal(1, $cpt_pages.size)
+    assert_equal("", text_of("open"))
+    assert_equal("5", text_of("count"))
+
+    # Another path, the same component class: a new page.
+    $cpt_log.clear
+    router.navigate("/drawings/7?open=3")
+    wait(20)
+    assert_equal(2, $cpt_pages.size)
+    assert_equal("3", text_of("open"))
+    assert_equal("7", text_of("id"))
+    assert_equal("0", text_of("count"))
+    assert_equal([:unmounted], $cpt_log)
+    assert_equal(1, count_of("count"))
+  end
+
+  def test_query_only_navigation_keeps_a_page_without_a_layout
+    router = query_router
+    router.get("/drawings", to: CptQueryPage)
+    router.get("/drawings/:id", to: CptQueryPage)
+    check_query_navigation(router)
+  end
+
+  def test_query_only_navigation_keeps_a_page_under_a_layout
+    router = query_router
+    router.layout(CptShell) do
+      router.get("/drawings", to: CptQueryPage)
+      router.get("/drawings/:id", to: CptQueryPage)
+    end
+    check_query_navigation(router)
+    assert_equal("shell", text_of("shell"))
+  end
+
+  def test_query_only_navigation_keeps_a_page_that_is_the_root_of_a_layout
+    router = query_router
+    router.layout(CptBareShell) do
+      router.get("/drawings", to: CptQueryPage)
+      router.get("/drawings/:id", to: CptQueryPage)
+    end
+    check_query_navigation(router)
+  end
+
+  def test_query_only_navigation_reaches_a_page_under_two_layouts
+    router = query_router
+    router.layout(CptShell) do
+      router.layout(CptBareShell) do
+        router.get("/drawings", to: CptQueryPage)
+        router.get("/drawings/:id", to: CptQueryPage)
+      end
+    end
+    check_query_navigation(router)
+  end
 end

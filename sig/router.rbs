@@ -7,6 +7,7 @@ module Funicular
     attr_reader current_route: [singleton(Component), Hash[Symbol, untyped]]?
     attr_reader current_layouts: Array[singleton(Component)]
     attr_reader current_path: String?
+    attr_reader current_search: String
     attr_reader url_helpers: Module
     attr_reader route_helpers: untyped
 
@@ -26,12 +27,16 @@ module Funicular
     def navigate: (String path) -> void
     def leave_allowed?: () -> bool
     def current_location_path: () -> String
+    def current_location_search: () -> String
+    def current_location: () -> String?
 
     private def add_route_with_method: (Symbol method, String path, singleton(Component) component_class, String? name, ?route_constraints_t? constraints) -> void
     private def generate_url_helper: (String name, String path_pattern) -> void
     private def extract_param_names: (String path_pattern) -> Array[Symbol]
     private def handle_route_change: () -> void
-    private def render_with_layouts: (route_definition_t route, Hash[Symbol, untyped] params, String path, bool? hydrate_now) -> void
+    private def params_with_query: (Hash[Symbol, untyped] params, String search) -> Hash[Symbol, untyped]
+    private def update_current_page: (route_definition_t route, Hash[Symbol, untyped] params, String path, String search) -> bool
+    private def render_with_layouts: (route_definition_t route, Hash[Symbol, untyped] params, String path, bool? hydrate_now, ?String search) -> void
     private def find_component_instance: (untyped vnode, singleton(Component) component_class) -> Component?
     private def unmount_current_component: () -> void
     private def find_route: (String path) -> [singleton(Component) | nil, Hash[Symbol, untyped]]
