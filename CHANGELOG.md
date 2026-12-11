@@ -44,6 +44,12 @@
 
 ### Added
 
+- `Funicular::HTTP.post`, `patch` and `put` send a multipart body:
+  `HTTP.post(url, form: { title: "x", file: js_file })`. A JS `File` or
+  `Blob` stays a JS object, so its bytes never become a Ruby String. The
+  keys follow the Rails parameter names: a Hash value makes `doc[title]`,
+  an Array value makes `tags[]`, `nil` is not sent. A JS `FormData` as the
+  body goes as it is. The response is the usual `HTTP::Response`.
 - SVG: `svg(props) { |s| ... }` makes an `<svg>` element that a browser
   draws. The block takes a builder, and every method of the builder makes
   an SVG element: `s.rect(x: 0)`, `s.g { s.text(x: 0) { "label" } }`. The
@@ -143,6 +149,13 @@
 
 ### Fixed
 
+- `Funicular::FileUpload.upload_with_formdata` waits for the response. It
+  polled for 10 seconds and then returned without a call of its block: a
+  large file or a slow line left the page with no result. It sends through
+  `Funicular::HTTP` now, with no `<script>` element and no time limit of
+  its own. An error status with no `error` key in the body reports
+  `{"error" => "HTTP 500"}`; it looked like a success. The session check
+  of every other request applies to it too.
 - `Component#patch` keeps a patch that arrives while the component is
   updating. It was dropped without a trace. The usual case: a child loads
   its data in `component_mounted`, the fetch suspends the task, and that
@@ -174,6 +187,9 @@
 
 - The `.picoruby-devtools-selected` rules of `funicular_debug.css`. The
   DevTools extension no longer sets that class.
+- `Funicular::FileUpload::JS_HELPER_CODE` and the JS function
+  `window.funicularFormDataUpload`. `Funicular::FileUpload.mount` stays
+  and does nothing.
 
 ## [0.5.2] - 2026-09-29
 

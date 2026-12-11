@@ -1,47 +1,10 @@
 module Funicular
   module FileUpload
-    JS_HELPER_CODE = <<~JAVASCRIPT
-      (function() {
-        'use strict';
-        // Avoid duplicate mounting
-        if (window.funicularFormDataUpload) {
-          return;
-        }
-        // FormData upload helper. The CSRF token is read fresh per
-        // request (Rails rotates it), matching Funicular::HTTP.
-        window.funicularFormDataUpload = function(url, fieldsObj, fileFieldName, fileRefId, method) {
-          const formData = new FormData();
-          for (const [key, value] of Object.entries(fieldsObj)) {
-            formData.append(key, String(value));
-          }
-          if (fileFieldName && fileRefId !== null && fileRefId !== undefined) {
-            const file = window.picorubyRefs[fileRefId];
-            if (file) {
-              formData.append(fileFieldName, file);
-            }
-          }
-          const options = {
-            method: method || 'PATCH',
-            credentials: 'include',
-            body: formData
-          };
-          const meta = document.querySelector('meta[name="csrf-token"]');
-          const token = meta && meta.getAttribute('content');
-          if (token) {
-            options.headers = { 'X-CSRF-Token': token };
-          }
-          return fetch(url, options).then(response => response.json());
-        };
-        console.log('Funicular helpers mounted');
-      })();
-    JAVASCRIPT
-
+    # Kept for applications that call it: upload_with_formdata needed a JS
+    # helper once. It sends through Funicular::HTTP now, and there is
+    # nothing to mount.
     def self.mount
-      return if Funicular.server?
-      script = JS.document.createElement("script")
-      script[:textContent] = JS_HELPER_CODE
-      JS.document.body.appendChild(script)
-      JS.document.body.removeChild(script)
+      nil
     end
 
     # Select a file from input element and generate preview
@@ -84,81 +47,43 @@ module Funicular
     # @param file [JS::Object] File object from input element
     # @param method [String] HTTP method; PATCH is the historical default
     # @param block [Proc] Callback with response data
+    #
+    # The request goes through Funicular::HTTP (form:), as every other
+    # request does: the task waits for the response with no time limit of
+    # its own. The block takes the response body, a Hash. On a failure the
+    # Hash has an "error" or an "errors" key: the body of an error response
+    # when it is a Hash with one of them, {"error" => "HTTP 500"} for an
+    # error status with another body, and {"error" => "network error: ..."}
+    # when no response came. For the status code itself, call
+    # Funicular::HTTP.post(url, form: ...) and read the Response.
     def self.upload_with_formdata(url, fields: {}, file_field: nil, file: nil, method: "PATCH", &block)
-      # Store file and callback ID
-      @callback_counters ||= [] # steep:ignore UnannotatedEmptyCollection
-      callback_id = _ = nil
-      while true
-        callback_id = rand(0x40000000)
-        break unless @callback_counters.include?(callback_id)
-      end
-      @callback_counters << callback_id
+      form = {} #: Hash[String, untyped]
+      fields.each { |name, value| form[name.to_s] = value }
+      form[file_field.to_s] = file if file_field && file
 
-      if file
-        JS.global[:_tempFileForUpload] = file
-      end
-
-      # Build fields object as JSON string
-      fields_json = JSON.generate(fields)
-
-      # Call JavaScript helper
-      # Note: The helper returns a Promise that resolves to JSON data (not Response)
-      script = JS.document.createElement("script")
-      script_code = <<~JS
-        (function() {
-          var fieldsObj = JSON.parse('#{fields_json.gsub("'", "\\\\'")}');
-          var fileRefId = null;
-          if (window._tempFileForUpload) {
-            fileRefId = window.picorubyRefs.indexOf(window._tempFileForUpload);
-          }
-          // Call helper and store result as JSON string when Promise resolves
-          window.funicularFormDataUpload(
-            '#{url}',
-            fieldsObj,
-            #{file_field ? "'#{file_field}'" : 'null'},
-            fileRefId,
-            #{JSON.generate(method.to_s)}
-          ).then(function(data) {
-            // Store as JSON string for easy Ruby parsing
-            window._funicularUploadResult_#{callback_id} = JSON.stringify(data);
-          }).catch(function(error) {
-            window._funicularUploadResult_#{callback_id} = JSON.stringify({error: error.toString()});
-          });
-        })();
-      JS
-      script[:textContent] = script_code
-      JS.document.body.appendChild(script)
-      JS.document.body.removeChild(script)
-
-      # Poll for result (simple polling approach)
-      counter = 0
-      json_str = nil
-      while true
-        counter += 1
-        sleep 0.1
-        json_str = JS.global[:"_funicularUploadResult_#{callback_id}"]
-        break if json_str && !json_str.to_s.empty?
-        if 100 < counter
-          puts "[WARN] Timeout waiting for upload result. Return without calling block."
-          return
+      settle = ->(response) {
+        data = response.data
+        result = if data.is_a?(Hash)
+          if !response.ok && !data["error"] && !data["errors"]
+            data.merge({ "error" => "HTTP #{response.status}" })
+          else
+            data
+          end
+        elsif response.ok
+          {} #: Hash[untyped, untyped]
+        else
+          { "error" => "HTTP #{response.status}" }
         end
-      end
+        block.call(result) if block
+      }
 
-      # Get JSON string from global variable (already retrieved above)
-      result = JSON.parse(json_str.to_s)
-
-      block.call(result) if block
-      puts "[DEBUG] Block called"
-    ensure
-      # Always cleanup global references, even on timeout or error
-      if callback_id
-        @callback_counters.delete(callback_id) if @callback_counters
-        if JS.global[:"_funicularUploadResult_#{callback_id}"]
-          JS.global[:"_funicularUploadResult_#{callback_id}"] = nil
-        end
-      end
-      if JS.global[:_tempFileForUpload]
-        JS.global[:_tempFileForUpload] = nil
+      case method.to_s.upcase
+      when "PATCH" then Funicular::HTTP.patch(url, form: form, &settle)
+      when "POST" then Funicular::HTTP.post(url, form: form, &settle)
+      when "PUT" then Funicular::HTTP.put(url, form: form, &settle)
+      else
+        raise ArgumentError,
+          "upload_with_formdata sends PATCH, POST or PUT, not #{method.inspect}"
       end
     end
 

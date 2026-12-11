@@ -15,14 +15,21 @@ module Funicular
     end
 
     def self.get: (String url, ?headers: Hash[String, String]?) { (Response) -> void } -> void
-    def self.post: (String url, ?Hash[untyped, untyped]? body) { (Response) -> void } -> void
-    def self.patch: (String url, ?Hash[untyped, untyped]? body) { (Response) -> void } -> void
+    # a request body: a Hash goes as JSON, a JS FormData goes as it is
+    type body_t = Hash[untyped, untyped] | JS::Object
+
+    def self.post: (String url, ?body_t? body, ?form: Hash[untyped, untyped]?) { (Response) -> void } -> void
+    def self.patch: (String url, ?body_t? body, ?form: Hash[untyped, untyped]?) { (Response) -> void } -> void
     def self.delete: (String url) { (Response) -> void } -> void
-    def self.put: (String url, ?Hash[untyped, untyped]? body) { (Response) -> void } -> void
+    def self.put: (String url, ?body_t? body, ?form: Hash[untyped, untyped]?) { (Response) -> void } -> void
     def self.csrf_token: () -> String?
 
     private def self.parse_response_body: (untyped text) -> untyped
-    private def self.request: (String method, String url, Hash[untyped, untyped]? body, ?Hash[String, String]? extra_headers) { (Response) -> void } -> void
+    private def self.form_data: (Hash[untyped, untyped] fields) -> JS::Object
+    private def self.append_form_value: (untyped data, String key, untyped value) -> void
+    private def self.fetch_js_body: (String method, String url, Hash[String, String] headers, JS::Object js_body) -> untyped
+    private def self.read_response: (untyped response) -> Response
+    private def self.request: (String method, String url, body_t? body, ?Hash[String, String]? extra_headers, ?Hash[untyped, untyped]? form) { (Response) -> void } -> void
     private def self.session_changed_response: () -> Response
     private def self.response_epoch: (untyped response) -> String?
     private def self.response_header: (untyped response, String name) -> String?

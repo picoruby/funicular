@@ -68,20 +68,31 @@ module Funicular
       request("GET", url, nil, headers, &block)
     end
 
-    def self.post(url, body = nil, &block)
-      request("POST", url, body, &block)
+    # post, patch and put take the body in one of three shapes:
+    #
+    #   HTTP.post(url, { title: "x" })               # a Hash: sent as JSON
+    #   HTTP.post(url, form: { title: "x", file: f })  # multipart/form-data
+    #   HTTP.post(url, form_data)                     # a JS FormData, as it is
+    #
+    # form: is how a file travels: a JS File or Blob stays a JS object, so
+    # its bytes never become a Ruby String. The keys follow the Rails
+    # parameter names: a Hash value makes "doc[title]", an Array value
+    # makes "tags[]", nil is not sent, and every other value is sent as
+    # its to_s.
+    def self.post(url, body = nil, form: nil, &block)
+      request("POST", url, body, nil, form, &block)
     end
 
-    def self.patch(url, body = nil, &block)
-      request("PATCH", url, body, &block)
+    def self.patch(url, body = nil, form: nil, &block)
+      request("PATCH", url, body, nil, form, &block)
     end
 
     def self.delete(url, &block)
       request("DELETE", url, nil, &block)
     end
 
-    def self.put(url, body = nil, &block)
-      request("PUT", url, body, &block)
+    def self.put(url, body = nil, form: nil, &block)
+      request("PUT", url, body, nil, form, &block)
     end
 
     # Get CSRF token from meta tag
@@ -110,7 +121,69 @@ module Funicular
         body
       end
 
-      def request(method, url, body, extra_headers = nil, &block)
+      # A JS FormData of the fields (see HTTP.post for the key rules).
+      def form_data(fields)
+        form_data_class = JS.global[:FormData] #: untyped
+        data = form_data_class.new #: untyped
+        fields.each { |key, value| append_form_value(data, key.to_s, value) }
+        data
+      end
+
+      def append_form_value(data, key, value)
+        if JS::Object === value
+          # A File or a Blob: the browser reads its bytes.
+          data.append(key, value)
+        elsif value.is_a?(Hash)
+          value.each { |k, v| append_form_value(data, "#{key}[#{k}]", v) }
+        elsif value.is_a?(Array)
+          value.each { |v| append_form_value(data, "#{key}[]", v) }
+        elsif !value.nil?
+          data.append(key, value.to_s)
+        end
+      end
+
+      # fetch with a JS object as the body. JS::Object#fetch passes its
+      # options as JSON, which cannot carry a FormData: this calls the JS
+      # function with an options object made here.
+      def fetch_js_body(method, url, headers, js_body)
+        options = JS.global.create_object
+        options[:method] = method
+        options[:credentials] = "include"
+        options[:body] = js_body
+        unless headers.empty?
+          js_headers = JS.global.create_object
+          headers.each { |name, value| js_headers[name.to_sym] = value }
+          options[:headers] = js_headers
+        end
+        js_fetch = JS.global[:fetch] #: untyped
+        js_fetch.call(url, options).await
+      end
+
+      # The Response of a JS fetch response. The epoch decides BEFORE the
+      # body is touched. fetch resolves once the headers arrive -- which
+      # is all this check needs -- but to_binary can still fail on an
+      # interrupted body stream, and the caller's rescue would then
+      # settle with a network error without ever processing the
+      # mismatch: the page would stay non-terminal and free to issue
+      # another request under the NEW session.
+      def read_response(response)
+        if Funicular::DB.__session_epoch_ok?(response_epoch(response))
+          # @type var status: Integer
+          status = response.status.to_i
+          json_text = response.to_binary
+          data = parse_response_body(json_text)
+          Response.new(status, data,
+            response_header(response, "ETag"),
+            response_header(response, "Cache-Control"))
+        else
+          # The session changed under this page (docs decision 13):
+          # the response is DISCARDED, and the caller settles with
+          # an error instead of applying stale-session data.
+          session_changed_response
+        end
+      end
+
+      def request(method, url, body, extra_headers = nil, form = nil, &block)
         # A terminal page must not TALK to the server either (docs
         # decision 13): discarding the response is not enough, because
         # the request itself would already have executed under the NEW
@@ -126,7 +199,14 @@ module Funicular
 
         headers = {} #: Hash[String, String]
 
-        if body
+        # A FormData body carries no Content-Type of ours: the browser
+        # writes the multipart one, with its boundary.
+        js_body = nil
+        if form
+          js_body = form_data(form)
+        elsif JS::Object === body
+          js_body = body
+        elsif body
           headers["Content-Type"] = "application/json"
           options[:body] = JSON.generate(body)
         end
@@ -144,30 +224,16 @@ module Funicular
 
         settled = false
         begin
-          JS.global.fetch(url, options) do |response|
-            # The epoch decides BEFORE the body is touched. fetch
-            # resolves once the headers arrive -- which is all this
-            # check needs -- but to_binary can still fail on an
-            # interrupted body stream, and the rescue below would then
-            # settle with a network error without ever processing the
-            # mismatch: the page would stay non-terminal and free to
-            # issue another request under the NEW session.
-            if Funicular::DB.__session_epoch_ok?(response_epoch(response))
-              # @type var status: Integer
-              status = response.status.to_i
-              json_text = response.to_binary
-              data = parse_response_body(json_text)
-              http_response = Response.new(status, data,
-                response_header(response, "ETag"),
-                response_header(response, "Cache-Control"))
-            else
-              # The session changed under this page (docs decision 13):
-              # the response is DISCARDED, and the caller settles with
-              # an error instead of applying stale-session data.
-              http_response = session_changed_response
-            end
+          if js_body
+            http_response = read_response(fetch_js_body(method, url, headers, js_body))
             settled = true
             block.call(http_response) if block
+          else
+            JS.global.fetch(url, options) do |response|
+              http_response = read_response(response)
+              settled = true
+              block.call(http_response) if block
+            end
           end
         rescue => e
           # Exactly-once settle: a rejected fetch (network failure,
