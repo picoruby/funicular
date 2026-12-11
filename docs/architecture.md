@@ -78,6 +78,12 @@ One round of `patch()` has three steps:
 - the render (`updating?` is true from the first step to the end of this one)
 - the hooks: `component_mounted` of each new child, then `component_updated`
 
+`component_updated` can take 2 parameters: `prev_props` and `prev_state`.
+They are the props and the state of the render before this one.
+`build_vdom` keeps the references, and it makes no copy.
+`Component#call_component_updated` reads the arity of the hook, so a hook
+with no parameter stays valid.
+
 A hook can suspend its task. A child that fetches in `component_mounted` does
 that. The component is not updating then, so a `patch()` from another task
 (an input event) renders at once. A `patch()` from inside a hook merges its

@@ -756,6 +756,80 @@ class ComponentPatchTest < Picotest::Test
     assert_equal(false, updating(runaway))
   end
 
+  # ---- component_updated takes the props and the state of before ----
+
+  def define_previous_components
+    return if Object.const_defined?(:CptPrevBoth)
+
+    Object.const_set(:CptPrevBoth, Class.new(Funicular::Component))
+    CptPrevBoth.class_eval do
+      def initialize_state
+        { n: 0 }
+      end
+
+      def component_updated(prev_props, prev_state)
+        $cpt_log << [prev_props[:tab], props[:tab], prev_state[:n], state[:n]]
+      end
+
+      def render
+        span(id: "n") { "#{props[:tab]}#{state[:n]}" }
+      end
+    end
+
+    Object.const_set(:CptPrevProps, Class.new(Funicular::Component))
+    CptPrevProps.class_eval do
+      def component_updated(prev_props)
+        $cpt_log << [prev_props[:tab], props[:tab]]
+      end
+
+      def render
+        span(id: "tab") { props[:tab].to_s }
+      end
+    end
+
+    # Its child stays (preserve: true) and renders with the new props.
+    Object.const_set(:CptPrevParent, Class.new(Funicular::Component))
+    CptPrevParent.class_eval do
+      def initialize_state
+        { tab: "a" }
+      end
+
+      def render
+        div do
+          component(CptPrevProps, tab: state[:tab], preserve: true)
+        end
+      end
+    end
+  end
+
+  def test_component_updated_gets_the_state_of_the_render_before
+    define_previous_components
+    both = mount(CptPrevBoth, tab: "a")
+    both.patch(n: 1)
+    both.patch(n: 5)
+
+    assert_equal([["a", "a", 0, 1], ["a", "a", 1, 5]], $cpt_log)
+  end
+
+  def test_component_updated_with_one_parameter_gets_the_props
+    define_previous_components
+    one = mount(CptPrevProps, tab: "a")
+    one.props = { tab: "b" }
+    one.patch({})
+
+    assert_equal([["a", "b"]], $cpt_log)
+  end
+
+  def test_component_updated_of_a_kept_child_gets_its_props_of_before
+    define_previous_components
+    parent = mount(CptPrevParent)
+    parent.patch(tab: "b")
+    parent.patch(tab: "c")
+
+    assert_equal("c", text_of("tab"))
+    assert_equal([["a", "b"], ["b", "c"]], $cpt_log)
+  end
+
   # ---- a navigation that changes only the query ----
 
   def define_query_components

@@ -66,7 +66,7 @@ module Funicular
             end
 
             # Call component_updated on the child instance
-            instance.component_updated if instance.respond_to?(:component_updated)
+            instance.call_component_updated
           when :update_props
             # Update component props - element is the component's DOM element
             # The component instance needs to be retrieved and updated

@@ -481,6 +481,7 @@ class VDOMPatcherTest < Picotest::Test
     def collect_refs(_element, _vdom); end
     def cleanup_events; end
     def bind_events(_element, _vdom); end
+    def call_component_updated; end
   end
 
   def test_update_and_rebind_returns_replaced_root

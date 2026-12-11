@@ -48,6 +48,11 @@ module Funicular
     # the state of the patches that arrived during an update, until the
     # task that owns the update renders them
     @pending_patch: Hash[Symbol, untyped]?
+    # the props and the state of the last render, and of the one before
+    @rendered_props: Hash[Symbol, untyped]?
+    @rendered_state: Hash[Symbol, untyped]?
+    @previous_props: Hash[Symbol, untyped]?
+    @previous_state: Hash[Symbol, untyped]?
     # the tasks that run the hooks after a render of this component
     @update_hook_tasks: Array[Task]
     MAX_UPDATE_ROUNDS: Integer
@@ -119,7 +124,8 @@ module Funicular
     def component_will_mount: () -> void
     def component_mounted: () -> void
     def component_will_update: () -> void
-    def component_updated: () -> void
+    def component_updated: (?Hash[Symbol, untyped] prev_props, ?Hash[Symbol, untyped] prev_state) -> void
+    def call_component_updated: () -> void
     def component_will_unmount: () -> void
     def component_unmounted: () -> void
     def component_raised: (Exception e) -> void

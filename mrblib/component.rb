@@ -690,6 +690,13 @@ module Funicular
       previous_children = @current_children
       @rendering = true
       @current_children = nil
+      # What component_updated gets as the previous props and state: the
+      # ones of the render before this one. A new Hash replaces props and
+      # state at every change, so the references are enough.
+      @previous_props = @rendered_props
+      @previous_state = @rendered_state
+      @rendered_props = @props
+      @rendered_state = @state
       begin
         result = render
       ensure
@@ -706,6 +713,29 @@ module Funicular
       end
 
       vnode
+    end
+
+    # Calls the component_updated of the application, when it has one.
+    # Called by patch and by the Patcher (a kept child that rendered).
+    # The hook may take the props and the state of the render before:
+    #
+    #   def component_updated(prev_props, prev_state)
+    #     load_rows unless prev_props[:tab] == props[:tab]
+    #   end
+    #
+    # A hook with no parameter is called with none. prev_state is the
+    # Hash of the state (prev_state[:name]).
+    def call_component_updated
+      return unless respond_to?(:component_updated)
+      hook = method(:component_updated)
+      arity = hook.arity
+      if arity == 0
+        hook.call
+      elsif arity == 1
+        hook.call(@previous_props || @props)
+      else
+        hook.call(@previous_props || @props, @previous_state || @state)
+      end
     end
 
     # Bind event handlers to DOM elements
@@ -1172,7 +1202,7 @@ module Funicular
       @update_hook_tasks << task
       begin
         notify_mounted_children
-        component_updated if @mounted && respond_to?(:component_updated)
+        call_component_updated if @mounted
       ensure
         tasks = @update_hook_tasks
         i = 0

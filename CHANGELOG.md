@@ -86,6 +86,11 @@
   In development, a block that makes an element and then gives a String
   tells on the console that the String is not drawn, once for each
   component class.
+- `component_updated` can take the props and the state of the render
+  before: `def component_updated(prev_props, prev_state)`. A page reads
+  them to load again when its query changes
+  (`prev_props[:tab] == props[:tab]`). `prev_state` is a Hash. A hook with
+  no parameter is called as before.
 - Router: a route helper takes a Hash for the query:
   `routes.drawings_path(open: 2)` is `/drawings?open=2`, and
   `routes.drawing_path(1, tab: "bom")` is `/drawings/1?tab=bom`.
