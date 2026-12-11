@@ -108,6 +108,67 @@ class ViewContextTest < Picotest::Test
     assert_equal(false, vnode.props.key?(:method))
   end
 
+  # What the block of a tag gives, when the block makes no element.
+  def children_of_block(&block)
+    klass = Class.new(Funicular::Component) do
+      define_method(:render) do
+        div(&block)
+      end
+    end
+    klass.new.build_vdom.children
+  end
+
+  def child_texts(children)
+    children.map { |child| child.is_a?(String) ? child : child.content }
+  end
+
+  def test_a_string_or_a_number_from_a_block_is_text
+    assert_equal(["text"], child_texts(children_of_block { "text" }))
+    assert_equal(["3"], child_texts(children_of_block { 3 }))
+    assert_equal(["1.5"], child_texts(children_of_block { 1.5 }))
+  end
+
+  def test_the_array_of_an_each_that_made_no_element_is_not_drawn
+    rows = [{ id: 1 }, { id: 2 }]
+    children = children_of_block do
+      rows.each { |row| nil }
+    end
+
+    assert_equal([], children)
+  end
+
+  def test_a_value_that_is_no_text_is_not_drawn
+    assert_equal([], children_of_block { true })
+    assert_equal([], children_of_block { :done })
+    assert_equal([], children_of_block { { id: 1 } })
+    assert_equal([], children_of_block { Object.new })
+    assert_equal([], children_of_block { nil })
+    assert_equal([], children_of_block { false })
+    assert_equal([], children_of_block { String })
+  end
+
+  def test_an_array_from_a_block_gives_its_strings_numbers_and_vnodes
+    node = Funicular::VDOM::Element.new("b", {}, [])
+    children = children_of_block { ["a", 2, node, :skip, { id: 1 }, nil] }
+
+    assert_equal(3, children.length)
+    assert_equal("a", children[0])
+    assert_equal("2", children[1].content)
+    assert_equal(true, children[2].equal?(node))
+  end
+
+  def test_a_component_class_from_a_block_is_a_component
+    inner = Class.new(Funicular::Component) do
+      def render
+        span { "inner" }
+      end
+    end
+    children = children_of_block { inner }
+
+    assert_equal(1, children.length)
+    assert_equal(Funicular::VDOM::Component, children[0].class)
+  end
+
   class FakeEvent
     def preventDefault; end
   end

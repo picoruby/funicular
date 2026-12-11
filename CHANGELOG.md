@@ -71,6 +71,10 @@
   returns `true` or `false`. A 2xx response for a record with
   `errors: []` was a failure. `error_message` returns `nil` for an empty
   value.
+- The value of a tag's block is a child only when it is a String, a
+  number, a VNode or a component class, or an Array of those. Any other
+  value was drawn as its `to_s` text: the Array that an `each` returns
+  when it made no element, `true`, a Symbol, a Hash.
 
 ### Added
 

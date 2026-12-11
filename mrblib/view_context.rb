@@ -62,21 +62,20 @@ module Funicular
       result = block_arg ? block.call(block_arg) : block.call
       @component.current_children = previous
 
-      if result && !result.equal?(children) && children.empty?
+      # A block that made no element gives its value as the children:
+      # span { "text" }, td { count }, div { children }. Only what
+      # child_from_value takes is a child. The Array an `each` returns,
+      # true, a Symbol and a Hash are the value of a block by accident,
+      # and they are not drawn.
+      if children.empty? && !result.equal?(children)
         if result.is_a?(Array)
           result.each do |item|
-            if item.is_a?(String)
-              children << item
-            else
-              normalized = @component.normalize_vnode_for_view(item)
-              children << normalized if normalized
-            end
+            child = child_from_value(item)
+            children << child if child
           end
-        elsif result.is_a?(String)
-          children << result
         else
-          normalized = @component.normalize_vnode_for_view(result)
-          children << normalized if normalized
+          child = child_from_value(result)
+          children << child if child
         end
       end
       children
@@ -89,6 +88,21 @@ module Funicular
     end
 
     private
+
+    # The child that a block value stands for, or nil when it is not one.
+    # A String, a number, a VNode and a component class are children.
+    def child_from_value(value)
+      case value
+      when String
+        value
+      when Integer, Float, VDOM::VNode
+        @component.normalize_vnode_for_view(value)
+      when Class
+        if value.ancestors.include?(Funicular::Component)
+          @component.normalize_vnode_for_view(value)
+        end
+      end
+    end
 
     def build_element(tag_name, props = {}, namespace = nil, block_arg = nil, &block)
       name = tag_name.to_s
