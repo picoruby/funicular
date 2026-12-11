@@ -164,6 +164,7 @@ class ComponentPatchTest < Picotest::Test
       end
 
       def ready
+        $cpt_log << updating?
         patch(ready: "yes")
       end
 
@@ -171,6 +172,53 @@ class ComponentPatchTest < Picotest::Test
         div do
           span(id: "ready") { state[:ready] }
           component(CptEagerChild, on_ready: method(:ready)) if state[:show]
+        end
+      end
+    end
+
+    # Has a suspense resource that the test resolves when it wants to.
+    Object.const_set(:CptSuspended, Class.new(Funicular::Component))
+    CptSuspended.class_eval do
+      use_suspense :data, ->(resolve, reject) { $cpt_resolve = resolve }
+
+      def initialize_state
+        { show: false }
+      end
+
+      def render
+        div do
+          render_suspense(:data, fallback: -> { span(id: "data") { "loading" } }) do
+            span(id: "data") { "loaded" }
+          end
+          component(CptSlowChild) if state[:show]
+        end
+      end
+    end
+
+    Object.const_set(:CptProbe, Class.new(Funicular::Component))
+    CptProbe.class_eval do
+      def component_mounted
+        $cpt_log << :probe_mounted
+      end
+
+      def render
+        span(id: "probe") { "probe" }
+      end
+    end
+
+    # A slow child first, then a child whose hook must wait for it.
+    Object.const_set(:CptPair, Class.new(Funicular::Component))
+    CptPair.class_eval do
+      def initialize_state
+        { show: false }
+      end
+
+      def render
+        div do
+          if state[:show]
+            component(CptSlowChild)
+            component(CptProbe)
+          end
         end
       end
     end
@@ -217,12 +265,31 @@ class ComponentPatchTest < Picotest::Test
     component
   end
 
+  # In steps of 10 ms: the Node runner ends a run in which no task ran
+  # for about 100 ms.
   def wait(ms)
-    JS.global.eval("new Promise((r) => setTimeout(r, #{ms}))").await
+    (ms / 10).times do
+      JS.global.eval("new Promise((r) => setTimeout(r, 10))").await
+    end
   end
 
   def text_of(id)
     JS.global.eval("document.getElementById('#{id}').textContent").to_s
+  end
+
+  # The elements with this id: 2 tells that a node was inserted twice.
+  def count_of(id)
+    JS.global.eval(<<~JS).to_i
+      (function count(node) {
+        let n = 0;
+        for (const c of node.childNodes) {
+          if (c.nodeType !== 1) continue;
+          if (c.attributes.id === '#{id}') n += 1;
+          n += count(c);
+        }
+        return n;
+      })(document)
+    JS
   end
 
   def updating(component)
@@ -231,24 +298,60 @@ class ComponentPatchTest < Picotest::Test
 
   # ---- a patch from another task ----
 
-  def test_patch_from_another_task_during_a_suspended_update_is_kept
+  def test_patch_from_another_task_renders_while_a_child_hook_is_suspended
     parent = mount(CptParent)
     Task.new(name: "cpt-owner") { parent.patch(show: true) }
     wait(20)
-    # The owner task is inside patch, suspended in the child's hook.
+    # The owner task is inside patch, suspended in the child's hook. The
+    # render is done, so the component is not updating.
     assert_equal([:child_mounted_begin], $cpt_log)
-    assert_equal(true, updating(parent))
+    assert_equal(false, updating(parent))
 
     parent.patch(note: "hello")
-    # The state is merged at once, so a handler that reads it sees it.
-    assert_equal("hello", parent.state[:note])
-
-    wait(120)
-    # The render follows when the update ends.
-    assert_equal([:child_mounted_begin, :child_mounted_end], $cpt_log)
-    assert_equal(false, updating(parent))
+    # It does not wait for the hook: the DOM follows at once.
     assert_equal("hello", parent.state[:note])
     assert_equal("hello", text_of("echo"))
+
+    wait(120)
+    assert_equal([:child_mounted_begin, :child_mounted_end], $cpt_log)
+    assert_equal(false, updating(parent))
+    assert_equal("hello", text_of("echo"))
+    assert_equal(1, count_of("child"))
+  end
+
+  def test_suspense_resolved_during_a_suspended_child_hook_renders_once
+    parent = mount(CptSuspended)
+    assert_equal("loading", text_of("data"))
+    Task.new(name: "cpt-owner") { parent.patch(show: true) }
+    wait(20)
+    assert_equal([:child_mounted_begin], $cpt_log)
+
+    # The resolve renders against the vdom of the DOM as it is now. A
+    # vdom from before the child would insert the child a second time.
+    $cpt_resolve.call("data")
+    assert_equal("loaded", text_of("data"))
+    assert_equal(1, count_of("child"))
+
+    wait(120)
+    assert_equal([:child_mounted_begin, :child_mounted_end], $cpt_log)
+    assert_equal(1, count_of("child"))
+  end
+
+  def test_child_removed_during_a_suspended_hook_gets_no_mounted_hook
+    pair = mount(CptPair)
+    Task.new(name: "cpt-owner") { pair.patch(show: true) }
+    wait(20)
+    assert_equal([:child_mounted_begin], $cpt_log)
+    assert_equal(1, count_of("probe"))
+
+    # Another task takes both children away before the probe's turn.
+    pair.patch(show: false)
+    assert_equal(0, count_of("probe"))
+
+    wait(120)
+    assert_equal([:child_mounted_begin, :child_mounted_end], $cpt_log)
+    assert_equal(0, count_of("probe"))
+    assert_equal(false, updating(pair))
   end
 
   def test_several_patches_during_one_update_all_reach_the_dom
@@ -268,6 +371,8 @@ class ComponentPatchTest < Picotest::Test
   def test_patch_from_a_child_hook_in_the_same_task_is_applied
     host = mount(CptHost)
     host.patch(show: true)
+    # The hook runs after the render: the component is not updating.
+    assert_equal([false], $cpt_log)
     assert_equal("yes", host.state[:ready])
     assert_equal("yes", text_of("ready"))
     assert_equal(false, updating(host))

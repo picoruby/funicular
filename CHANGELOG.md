@@ -23,6 +23,10 @@
   hook that patches in every update never settles, and raises
   `Funicular::UpdateLoopError` after 50 renders in a row: give the patch a
   condition.
+- `Component#updating?` is false in `component_updated` and in the
+  `component_mounted` of a child that an update added. These hooks now run
+  after the update. A page that navigates from `component_mounted` under a
+  layout keeps the mounted layout chain; the router mounted a new chain.
 
 ### Added
 
@@ -101,8 +105,12 @@
   its data in `component_mounted`, the fetch suspends the task, and that
   task is the one inside the parent's `patch`; every `patch` on the parent
   until the response (an `oninput` handler, a `form_for` field) was lost.
-  Such a patch now merges its state at once, and the component renders once
-  more when the running update ends.
+  The lifecycle hooks now run after the update, so such a patch renders at
+  once.
+- A render that runs while a child's `component_mounted` is suspended (a
+  suspense resource that resolves, for example) no longer mounts the new
+  children a second time. The component kept the old virtual DOM until
+  the hooks returned.
 - The component highlighter no longer changes the `position` of a component
   root. `funicular_debug.css` set `position: relative !important` on every
   root, so a root with `position: fixed`, `absolute` or `sticky` (a modal

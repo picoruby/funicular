@@ -126,6 +126,7 @@ module Funicular
       @mounted = false
       @updating = false
       @pending_patch = nil
+      @update_hook_tasks = [] #: Array[Task]
       @child_components = [] #: Array[Funicular::Component]
 
       # Initialize suspense state
@@ -424,11 +425,10 @@ module Funicular
       @suspense_definitions ||= {}
     end
 
-    # True while patch is re-rendering this component, its hooks
-    # included. A patch that arrives meanwhile does not render inside the
-    # running update: it waits for the end of it (see patch). A caller
-    # that needs its own render now (the router, for a child page that
-    # navigates in component_mounted) must take another path.
+    # True while patch is re-rendering this component: from
+    # component_will_update to the end of the DOM update. The hooks that
+    # follow (component_mounted of new children, component_updated) run
+    # after it, when this is false again.
     def updating?
       @updating
     end
@@ -439,16 +439,19 @@ module Funicular
 
     # Update state and trigger re-render.
     #
-    # A patch that arrives while this component is updating is kept. It
-    # arrives in one of two ways. A hook (component_will_update,
-    # component_updated, a child's component_mounted) calls patch in the
-    # same task. Or the task inside patch is suspended in such a hook (a
-    # child that fetches in component_mounted) and another task, an input
-    # event for example, calls patch. Either way the state is merged at
-    # once, so a handler that reads state sees it, and the task that owns
-    # the update renders once more when its round ends. A component whose
-    # hook patches in every update never settles: that raises
-    # UpdateLoopError after MAX_UPDATE_ROUNDS renders.
+    # One round is: component_will_update, the render, then the hooks
+    # (component_mounted of new children, component_updated).
+    #
+    # A patch that a hook of the round calls, in the same task, does not
+    # render inside the round. Its state is merged at once, so code that
+    # reads state sees it, and patch renders it in the next round. The
+    # same holds for a patch that arrives during the render itself. A
+    # component whose hook patches in every round never settles: that
+    # raises UpdateLoopError after MAX_UPDATE_ROUNDS renders.
+    #
+    # A hook may suspend its task (a child that fetches in
+    # component_mounted). A patch from another task meanwhile, an input
+    # event for example, is a patch of its own: it renders at once.
     def patch(new_state)
       return unless @mounted
 
@@ -458,7 +461,8 @@ module Funicular
         normalized_state[key] = normalize_state_value(value)
       end
 
-      if @updating
+      task = Task.current
+      if @updating || update_hooks_running_in?(task)
         @state = @state.merge(normalized_state)
         @state_accessor = nil  # Invalidate accessor to reflect new state
         pending = @pending_patch
@@ -467,9 +471,11 @@ module Funicular
       end
 
       rounds = 0
+      rendering = false
       begin
-        @updating = true
         while true
+          @updating = true
+          rendering = true
           component_will_update if respond_to?(:component_will_update)
 
           # What arrived since the last render: the patches of the round
@@ -481,12 +487,22 @@ module Funicular
 
           @state = @state.merge(normalized_state)
           @state_accessor = nil  # Invalidate accessor to reflect new state
-          re_render
+          render_update
+          @updating = false
+          rendering = false
 
-          component_updated if respond_to?(:component_updated)
+          run_update_hooks(task)
 
           pending = @pending_patch
           break unless pending
+          # Unmounted in a hook: nothing is left to render.
+          unless @mounted
+            @pending_patch = nil
+            break
+          end
+          # Another task is in its render: that render takes the pending
+          # state with it.
+          break if @updating
           rounds += 1
           if MAX_UPDATE_ROUNDS <= rounds
             raise UpdateLoopError,
@@ -497,11 +513,11 @@ module Funicular
           normalized_state = {} #: Hash[Symbol, untyped]
         end
       rescue => e
+        @pending_patch = nil
         component_raised(e) if respond_to?(:component_raised)
         raise e
       ensure
-        @updating = false
-        @pending_patch = nil
+        @updating = false if rendering
       end
     end
 
@@ -998,6 +1014,14 @@ module Funicular
     def re_render
       return unless @mounted
 
+      render_update
+      notify_mounted_children
+    end
+
+    # Bring the DOM to the state of now. @vdom is assigned here, before
+    # any hook runs: a hook may suspend its task, and a render that runs
+    # meanwhile must diff against the vdom of the DOM as it is.
+    def render_update
       new_vdom = build_vdom
       patches = VDOM::Differ.diff(@vdom, new_vdom)
 
@@ -1014,16 +1038,70 @@ module Funicular
       bind_events(@dom_element, new_vdom)
       collect_refs(@dom_element, new_vdom)
       collect_child_components(new_vdom)
+      @vdom = new_vdom
+    end
 
-      # Mark child components as mounted and call their lifecycle hooks
-      @child_components.each do |child|
-        unless child.mounted
-          child.mounted = true
-          child.component_mounted if child.respond_to?(:component_mounted)
+    # Mark the children the last render added as mounted and call their
+    # component_mounted. A hook may suspend its task, and another render
+    # may run meanwhile. That render calls the hooks of the children it
+    # finds unmounted, so they are skipped here; so is a child it removed.
+    def notify_mounted_children
+      children = @child_components
+      i = 0
+      while i < children.length
+        child = children[i]
+        i += 1
+        next if child.mounted
+        next unless children.equal?(@child_components) || child_component?(child)
+        child.mounted = true
+        child.component_mounted if child.respond_to?(:component_mounted)
+      end
+    end
+
+    def child_component?(component)
+      children = @child_components
+      i = 0
+      while i < children.length
+        return true if children[i].equal?(component)
+        i += 1
+      end
+      false
+    end
+
+    # True while this task runs the hooks that follow a render of this
+    # component (see run_update_hooks).
+    def update_hooks_running_in?(task)
+      tasks = @update_hook_tasks
+      i = 0
+      while i < tasks.length
+        return true if tasks[i].equal?(task)
+        i += 1
+      end
+      false
+    end
+
+    # The hooks after a render: component_mounted of the children the
+    # render added, then component_updated. The component is not updating
+    # here. A hook may suspend its task (a child that fetches in
+    # component_mounted), and a patch from another task then renders at
+    # once. A patch from this task, that is from inside a hook, waits for
+    # the hooks to end: patch renders it in its next round.
+    def run_update_hooks(task)
+      @update_hook_tasks << task
+      begin
+        notify_mounted_children
+        component_updated if @mounted && respond_to?(:component_updated)
+      ensure
+        tasks = @update_hook_tasks
+        i = 0
+        while i < tasks.length
+          if tasks[i].equal?(task)
+            tasks.delete_at(i)
+            break
+          end
+          i += 1
         end
       end
-
-      @vdom = new_vdom
     end
 
     # Add data-component attribute to the root element

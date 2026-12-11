@@ -235,10 +235,11 @@ module Funicular
       layouts = route[:layouts]
       layout_root = @layout_root
       # Reuse the mounted chain only under the same outermost layout, and
-      # only when that root is not mid-render: Component#patch drops nested
-      # calls, so a page that navigates from component_mounted during a
-      # re-render would otherwise change the URL and leave the old page in
-      # the DOM. Remounting the chain matches what bare routes do.
+      # only when that root is not mid-render. A page that navigates from
+      # component_mounted does so after the root's render (updating? is
+      # false in the hooks), so it takes the patch below. A navigation
+      # from inside the render itself remounts the chain, which matches
+      # what bare routes do.
       reusable = layout_root && layout_root.mounted && !layout_root.updating? &&
                  @current_layouts.first == layouts.first
       unmount_current_component unless reusable
