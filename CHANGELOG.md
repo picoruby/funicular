@@ -87,6 +87,23 @@
   `HTTP.get(url, headers:)`.
 - `Funicular::Model::Errors.from_hash` and `Errors#to_s`.
 
+### Fixed
+
+- The component highlighter no longer changes the `position` of a component
+  root. `funicular_debug.css` set `position: relative !important` on every
+  root, so a root with `position: fixed`, `absolute` or `sticky` (a modal
+  overlay, for example) lost its layout in development only. The rule now
+  has a specificity of 0 (`:where()`), and applies only to a root that has
+  no `position` of its own. Run `rake funicular:install:debug_assets` again
+  after the update: the task copies the stylesheet into the application.
+- `Funicular::Testing::DOMTest#input` sets the value it is given. In the
+  Node runner it typed the string `"undefined"` for every value.
+
+### Removed
+
+- The `.picoruby-devtools-selected` rules of `funicular_debug.css`. The
+  DevTools extension no longer sets that class.
+
 ## [0.5.2] - 2026-09-29
 
 ### Added
