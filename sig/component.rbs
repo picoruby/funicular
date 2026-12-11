@@ -105,6 +105,7 @@ module Funicular
     def component: (singleton(Component) component_class, ?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Component
     def svg: (?Hash[Symbol, untyped] props) ?{ (SvgBuilder) -> untyped } -> VDOM::Element
     def svg_tag: (Symbol | String name, ?Hash[Symbol, untyped] props) ?{ (SvgBuilder) -> untyped } -> VDOM::Element
+    def text_node: (untyped value) -> VDOM::Text
     def outlet: () -> VDOM::Component?
     def form_for: (Symbol model_key, ?Hash[Symbol, untyped] options) { (FormBuilder) -> void } -> VDOM::Element
     def link_to: (String path, **untyped options) ?{ -> untyped } -> VDOM::Element

@@ -15,6 +15,9 @@ module Funicular
     def svg_tag: (Symbol | String name, ?Hash[Symbol, untyped] props, ?SvgBuilder? builder) ?{ (SvgBuilder) -> untyped } -> VDOM::Element
     def capture: (?untyped block_arg) { (?untyped) -> untyped } -> Array[VDOM::child_t]
     def add_child: (untyped child) -> void
+    def text_node: (untyped value) -> VDOM::Text
+    DROPPED_TEXT_WARNED: Hash[Class, bool]
+    private def warn_dropped_text: (String text) -> void
     private def child_from_value: (untyped value) -> VDOM::child_t?
     private def build_element: (Symbol | String tag_name, ?Hash[Symbol, untyped] props, ?Symbol? namespace, ?untyped block_arg) ?{ (?untyped) -> untyped } -> VDOM::Element
     private def normalize_props: (Hash[Symbol, untyped] props) -> Hash[Symbol, untyped]

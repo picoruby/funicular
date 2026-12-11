@@ -75,9 +75,17 @@
   number, a VNode or a component class, or an Array of those. Any other
   value was drawn as its `to_s` text: the Array that an `each` returns
   when it made no element, `true`, a Symbol, a Hash.
+- `text_node` is a reserved name in a component. A component that defines
+  a method with this name raises `DSLCollisionError`.
 
 ### Added
 
+- `text_node(value)` puts a text node at its place in a block, for text
+  beside an element: `p { strong { "Note" }; text_node " read this" }`.
+  The value of a block is its text only when the block makes no element.
+  In development, a block that makes an element and then gives a String
+  tells on the console that the String is not drawn, once for each
+  component class.
 - Router: a route helper takes a Hash for the query:
   `routes.drawings_path(open: 2)` is `/drawings?open=2`, and
   `routes.drawing_path(1, tab: "bom")` is `/drawings/1?tab=bom`.

@@ -77,6 +77,8 @@ module Funicular
           child = child_from_value(result)
           children << child if child
         end
+      elsif result.is_a?(String) && !children.empty?
+        warn_dropped_text(result)
       end
       children
     ensure
@@ -87,7 +89,37 @@ module Funicular
       @component.add_child_from_view(child)
     end
 
+    # A text node at this place of a block, for text beside an element:
+    #
+    #   p do
+    #     strong { "Note" }
+    #     text_node " read this first"
+    #   end
+    #
+    # The value of a block is its text only when the block makes no
+    # element and no text node.
+    def text_node(value)
+      node = VDOM::Text.new(value.to_s)
+      add_child(node)
+      node
+    end
+
+    # The component classes that warn_dropped_text told about.
+    DROPPED_TEXT_WARNED = {} #: Hash[Class, bool]
+
     private
+
+    # A block that made an element and then gives a String: the String
+    # is not drawn. Development only, once for each component class; the
+    # message goes out with puts, which reaches the browser console.
+    def warn_dropped_text(text)
+      return unless Funicular.env.development?
+      klass = @component.class
+      return if DROPPED_TEXT_WARNED[klass]
+      DROPPED_TEXT_WARNED[klass] = true
+      puts "[Funicular] #{klass}: the block of a tag made an element, so its value " \
+           "#{text.inspect} is not drawn. Use text_node #{text.inspect} to put text beside an element."
+    end
 
     # The child that a block value stands for, or nil when it is not one.
     # A String, a number, a VNode and a component class are children.

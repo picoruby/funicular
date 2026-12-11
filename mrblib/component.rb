@@ -918,6 +918,11 @@ module Funicular
       __view__.svg_tag(name, props, &block)
     end
 
+    # A text node beside the elements of a block (see ViewContext#text_node).
+    def text_node(value)
+      __view__.text_node(value)
+    end
+
     def outlet
       router = @runtime&.router
       depth = router&.current_layouts&.index(self.class)

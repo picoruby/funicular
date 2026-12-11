@@ -117,7 +117,7 @@ styles as `styles.name(variant)` or `styles[:name]`, resources as
 `resources[:name]`, and routes as `routes.user_path(id)`. Component state is
 explicitly read with `state[:name]` or `state.fetch(:name)`.
 
-Tag and helper names (74 words: 60 tags and 14 helpers) are reserved inside
+Tag and helper names (75 words: 60 tags and 15 helpers) are reserved inside
 component classes:
 defining one raises `DSLCollisionError` at class-definition time
 (`method_added`) or at first mount (`validate_dsl_conflicts!`, which also

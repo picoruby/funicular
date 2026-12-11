@@ -169,6 +169,92 @@ class ViewContextTest < Picotest::Test
     assert_equal(Funicular::VDOM::Component, children[0].class)
   end
 
+  def test_text_node_puts_text_beside_an_element
+    klass = Class.new(Funicular::Component) do
+      def render
+        p do
+          text_node "before "
+          strong { "Note" }
+          text_node " after "
+          text_node 3
+        end
+      end
+    end
+
+    children = klass.new.build_vdom.children
+
+    assert_equal(4, children.length)
+    assert_equal("before ", children[0].content)
+    assert_equal("strong", children[1].tag)
+    assert_equal(" after ", children[2].content)
+    assert_equal("3", children[3].content)
+  end
+
+  def test_text_node_alone_is_the_text_of_the_block
+    klass = Class.new(Funicular::Component) do
+      def render
+        span { text_node "only" }
+      end
+    end
+
+    children = klass.new.build_vdom.children
+
+    assert_equal(1, children.length)
+    assert_equal("only", children[0].content)
+  end
+
+  def test_text_node_outside_render_raises
+    component = Class.new(Funicular::Component).new
+
+    assert_raise(Funicular::RenderContextError) { component.text_node("x") }
+  end
+
+  def test_a_method_named_text_node_collides_with_the_dsl
+    assert_raise(Funicular::DSLCollisionError) do
+      Class.new(Funicular::Component) do
+        def text_node(value); end
+      end
+    end
+  end
+
+  # A String after an element is not drawn; development tells about it.
+  def dropped_text_component
+    Class.new(Funicular::Component) do
+      def render
+        div do
+          span { "a" }
+          "tail"
+        end
+      end
+    end
+  end
+
+  def test_a_string_after_an_element_is_not_drawn_and_development_tells
+    previous = Funicular.env.to_s
+    Funicular.env = "development"
+    klass = dropped_text_component
+
+    children = klass.new.build_vdom.children
+
+    assert_equal(1, children.length)
+    assert_equal("span", children[0].tag)
+    assert_equal(true, Funicular::ViewContext::DROPPED_TEXT_WARNED[klass])
+  ensure
+    Funicular.env = previous
+  end
+
+  def test_production_does_not_tell_about_a_dropped_string
+    previous = Funicular.env.to_s
+    Funicular.env = "production"
+    klass = dropped_text_component
+
+    klass.new.build_vdom
+
+    assert_equal(false, Funicular::ViewContext::DROPPED_TEXT_WARNED.key?(klass))
+  ensure
+    Funicular.env = previous
+  end
+
   class FakeEvent
     def preventDefault; end
   end
