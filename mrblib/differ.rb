@@ -46,7 +46,9 @@ module Funicular
       def self.diff_element(old_node, new_node)
         patches = [] #: Array[Patch]
 
-        if old_node.tag != new_node.tag
+        # The same tag name in another namespace is another element
+        # (<a> of HTML and <a> of SVG).
+        if old_node.tag != new_node.tag || old_node.namespace != new_node.namespace
           return [Patch.replace(new_node, old_node)]
         end
 

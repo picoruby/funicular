@@ -289,7 +289,12 @@ module Funicular
           @doc.createTextNode(vnode.content.dup)
         when :element
           raise "Expected Element vnode" unless vnode.is_a?(Element)
-          element = @doc.createElement(vnode.tag)
+          element = if vnode.namespace == :svg
+            # No signature in picoruby-wasm: JS::Object#method_missing calls it.
+            @doc.createElementNS(SVG_NAMESPACE, vnode.tag) # steep:ignore NoMethod
+          else
+            @doc.createElement(vnode.tag)
+          end
           props = vnode.props
           keys = props.keys
           ki = 0

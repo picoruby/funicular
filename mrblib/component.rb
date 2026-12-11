@@ -892,6 +892,21 @@ module Funicular
       __view__.component(component_class, props, &block)
     end
 
+    # An <svg> element. The block takes a builder; every method of the
+    # builder makes an SVG element (see Funicular::SvgBuilder).
+    def svg(props = {}, &block)
+      __view__.svg_tag(:svg, props, &block)
+    end
+
+    # Any SVG element, for a component that has one as its root:
+    #
+    #   def render
+    #     svg_tag(:g) { |s| s.rect(height: props[:value]) }
+    #   end
+    def svg_tag(name, props = {}, &block)
+      __view__.svg_tag(name, props, &block)
+    end
+
     def outlet
       router = @runtime&.router
       depth = router&.current_layouts&.index(self.class)

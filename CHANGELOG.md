@@ -35,9 +35,24 @@
   `component_mounted` of a child that an update added. These hooks now run
   after the update. A page that navigates from `component_mounted` under a
   layout keeps the mounted layout chain; the router mounted a new chain.
+- `tag(:svg)` raises `ArgumentError`. It made an HTML element that a
+  browser does not draw. Use `svg(props) { |s| ... }`. An HTML tag helper
+  directly in an SVG element (`tag(:rect)` in the block of `svg`) raises
+  for the same reason.
+- `svg` and `svg_tag` are reserved names in a component. A component that
+  defines a method with one of these names raises `DSLCollisionError`.
 
 ### Added
 
+- SVG: `svg(props) { |s| ... }` makes an `<svg>` element that a browser
+  draws. The block takes a builder, and every method of the builder makes
+  an SVG element: `s.rect(x: 0)`, `s.g { s.text(x: 0) { "label" } }`. The
+  names stay off the component, so `text`, `line` and `path` do not collide
+  with the methods of an application. HTML goes in `s.foreignObject` with
+  the usual tag helpers. `svg_tag(:g) { |s| ... }` makes any SVG element,
+  for a component that has one as its root. The browser side makes these
+  elements with `createElementNS`; an `<svg>` built with `tag(:svg)` was an
+  HTML element and showed nothing.
 - Object-REST Mapper: endpoints derive from the Rails routes.
   `Funicular::Schema.build(Post, attributes: ...)` walks the application's
   routes to the model's controller (`Post` -> `posts`, `Admin::Post` ->

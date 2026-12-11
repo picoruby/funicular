@@ -12,9 +12,10 @@ module Funicular
     def suspense: (Symbol name, fallback: untyped, ?error: untyped) { (Component::ResourceAccessor) -> untyped } -> untyped
     def link_to: (String path, **untyped options) ?{ -> untyped } -> VDOM::Element
     def button_to: (String path, ?method: Symbol, **untyped options) ?{ -> untyped } -> VDOM::Element
-    def capture: () { () -> untyped } -> Array[VDOM::child_t]
+    def svg_tag: (Symbol | String name, ?Hash[Symbol, untyped] props, ?SvgBuilder? builder) ?{ (SvgBuilder) -> untyped } -> VDOM::Element
+    def capture: (?untyped block_arg) { (?untyped) -> untyped } -> Array[VDOM::child_t]
     def add_child: (untyped child) -> void
-    private def build_element: (Symbol | String tag_name, ?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    private def build_element: (Symbol | String tag_name, ?Hash[Symbol, untyped] props, ?Symbol? namespace, ?untyped block_arg) ?{ (?untyped) -> untyped } -> VDOM::Element
     private def normalize_props: (Hash[Symbol, untyped] props) -> Hash[Symbol, untyped]
 
     def div: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
@@ -77,5 +78,16 @@ module Funicular
     def datalist: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
     def tfoot: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
     def iframe: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+  end
+
+  # What the block of svg and svg_tag takes: every method name is the tag
+  # name of an SVG element.
+  class SvgBuilder
+    @view: ViewContext
+
+    def initialize: (ViewContext view) -> void
+    def tag: (Symbol | String name, ?Hash[Symbol, untyped] props) ?{ (SvgBuilder) -> untyped } -> VDOM::Element
+    def method_missing: (Symbol name, ?Hash[Symbol, untyped] props) ?{ (SvgBuilder) -> untyped } -> VDOM::Element
+    def respond_to_missing?: (Symbol name, ?bool include_private) -> bool
   end
 end

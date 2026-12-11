@@ -33,7 +33,7 @@ module Funicular
     ]
 
     HELPER_NAMES = %w[
-      tag component form_for link_to button_to suspense
+      tag svg svg_tag component form_for link_to button_to suspense
       state props styles resources routes patch
     ]
 

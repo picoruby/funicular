@@ -35,6 +35,7 @@ module Funicular
 
     URL_ATTRIBUTES: Array[String]
     SCRIPTING_ELEMENTS: Array[String]
+    SVG_NAMESPACE: String
 
     def self.valid_tag_name?: (String name) -> bool
     def self.text: (untyped child) -> String?
@@ -56,8 +57,11 @@ module Funicular
       attr_reader props: Hash[Symbol, untyped]
       attr_reader children: Array[child_t]
 
-      def initialize: (String tag, ?Hash[Symbol, untyped] props, ?Array[child_t] children) -> void
+      attr_reader namespace: Symbol?
+
+      def initialize: (String tag, ?Hash[Symbol, untyped] props, ?Array[child_t] children, ?Symbol? namespace) -> void
       def ==: (untyped other) -> bool
+      private def check_svg_children: () -> void
       private def normalize_children: (Array[child_t] children) -> Array[child_t]
     end
 

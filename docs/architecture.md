@@ -89,7 +89,7 @@ styles as `styles.name(variant)` or `styles[:name]`, resources as
 `resources[:name]`, and routes as `routes.user_path(id)`. Component state is
 explicitly read with `state[:name]` or `state.fetch(:name)`.
 
-Tag and helper names (72 words: 60 tags and 12 helpers) are reserved inside
+Tag and helper names (74 words: 60 tags and 14 helpers) are reserved inside
 component classes:
 defining one raises `DSLCollisionError` at class-definition time
 (`method_added`) or at first mount (`validate_dsl_conflicts!`, which also
@@ -101,6 +101,18 @@ a local variable named after a tag shadows the zero-paren call form (write
 `option()` or rename the local). Procs handed to ANOTHER component --
 ErrorBoundary's `fallback:` -- run under that component's cursor and
 therefore receive an explicit view context instead of barewords.
+
+SVG has its own entry: `svg(props) { |s| ... }`. The block takes a
+`Funicular::SvgBuilder`, and every method of the builder makes an SVG
+element (`s.rect`, `s.g`). The builder holds no list of names. A
+`VDOM::Element` of SVG has `namespace == :svg`. The `Renderer` and the
+`Patcher` make such an element with `createElementNS`, because a browser
+draws an SVG element only in the SVG namespace. The `HTMLSerializer` writes
+plain markup, and the HTML parser of the browser gives the namespace. The
+`Differ` replaces an element when the namespace changes. `svg_tag(:g)`
+makes any SVG element, for a component that has one as its root. Only
+`s.foreignObject` takes HTML children. `tag(:svg)` raises, and an HTML
+element directly in an SVG element raises.
 
 Style definitions are bareword too: the class-level `styles do ... end`
 block runs on a BasicObject cleanroom builder, so any name (including

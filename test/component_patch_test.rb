@@ -79,10 +79,12 @@ class ComponentPatchTest < Picotest::Test
         }
       }
       globalThis.Element = class Element extends FakeNode {
-        constructor(doc, tag) {
+        constructor(doc, tag, namespace) {
           super(doc);
           this.nodeType = 1;
-          this.tagName = String(tag).toUpperCase();
+          this.namespaceURI = namespace || 'http://www.w3.org/1999/xhtml';
+          // As a browser does: only an HTML element has an upper case name.
+          this.tagName = namespace ? String(tag) : String(tag).toUpperCase();
           this.attributes = {};
         }
         setAttribute(name, value) { this.attributes[name] = String(value); }
@@ -101,6 +103,7 @@ class ComponentPatchTest < Picotest::Test
         }
         get activeElement() { return null; }
         createElement(tag) { return new Element(this, tag); }
+        createElementNS(namespace, tag) { return new Element(this, tag, namespace); }
         createTextNode(text) { return new FakeText(this, text); }
         getElementById(id) { return this._find(id); }
       };
@@ -312,6 +315,56 @@ class ComponentPatchTest < Picotest::Test
         span(id: "n") { state[:n].to_s }
       end
     end
+
+    # A child with an SVG element as its root.
+    Object.const_set(:CptBar, Class.new(Funicular::Component))
+    CptBar.class_eval do
+      def render
+        svg_tag(:g, id: "bar-#{props[:n]}") do |s|
+          s.rect(id: "bar-rect-#{props[:n]}", height: props[:n])
+        end
+      end
+    end
+
+    # A chart: every click adds one <rect> and one child component.
+    Object.const_set(:CptChart, Class.new(Funicular::Component))
+    CptChart.class_eval do
+      def initialize_state
+        { bars: 1, link: false }
+      end
+
+      def render
+        div(id: "chart", onclick: -> { patch(bars: state[:bars] + 1, link: true) }) do
+          svg(id: "svg", viewBox: "0 0 10 10") do |s|
+            state[:bars].times do |n|
+              s.rect(id: "rect-#{n}", x: n)
+              component(CptBar, n: n)
+            end
+            s.foreignObject(id: "foreign") do
+              span(id: "html-in-svg") { "html" }
+            end
+            # An <a> of SVG takes the place of a <text> on the first click.
+            if state[:link]
+              s.a(id: "swap", href: "/x") { "link" }
+            else
+              s.text(id: "swap") { "text" }
+            end
+          end
+          a(id: "html-a", href: "/y") { "html link" }
+        end
+      end
+    end
+  end
+
+  SVG_NAMESPACE = "http://www.w3.org/2000/svg"
+  HTML_NAMESPACE = "http://www.w3.org/1999/xhtml"
+
+  def namespace_of(id)
+    JS.global.eval("document.getElementById('#{id}').namespaceURI").to_s
+  end
+
+  def tag_name_of(id)
+    JS.global.eval("document.getElementById('#{id}').tagName").to_s
   end
 
   def mount(component_class, props = {})
@@ -486,6 +539,38 @@ class ComponentPatchTest < Picotest::Test
   end
 
   # ---- a patch from the same task, inside the update ----
+
+  # ---- SVG ----
+
+  def test_mount_makes_svg_elements_in_the_svg_namespace
+    mount(CptChart)
+    assert_equal(HTML_NAMESPACE, namespace_of("chart"))
+    assert_equal(SVG_NAMESPACE, namespace_of("svg"))
+    assert_equal(SVG_NAMESPACE, namespace_of("rect-0"))
+    assert_equal(SVG_NAMESPACE, namespace_of("foreign"))
+    assert_equal(SVG_NAMESPACE, namespace_of("swap"))
+    assert_equal("0 0 10 10", JS.global.eval("document.getElementById('svg').getAttribute('viewBox')").to_s)
+    # The root of a child component and the element in it.
+    assert_equal(SVG_NAMESPACE, namespace_of("bar-0"))
+    assert_equal(SVG_NAMESPACE, namespace_of("bar-rect-0"))
+    # HTML in a foreignObject, and the same tag name outside the svg.
+    assert_equal(HTML_NAMESPACE, namespace_of("html-in-svg"))
+    assert_equal(HTML_NAMESPACE, namespace_of("html-a"))
+  end
+
+  def test_update_makes_new_svg_elements_in_the_svg_namespace
+    mount(CptChart)
+    click("chart")
+    assert_equal(1, count_of("rect-1"))
+    assert_equal(SVG_NAMESPACE, namespace_of("rect-1"))
+    assert_equal(SVG_NAMESPACE, namespace_of("bar-1"))
+    assert_equal(SVG_NAMESPACE, namespace_of("bar-rect-1"))
+    # A replaced element: <text> became the <a> of SVG.
+    assert_equal("a", tag_name_of("swap"))
+    assert_equal(SVG_NAMESPACE, namespace_of("swap"))
+    assert_equal(HTML_NAMESPACE, namespace_of("html-in-svg"))
+    assert_equal(HTML_NAMESPACE, namespace_of("html-a"))
+  end
 
   def test_patch_from_a_child_hook_in_the_same_task_is_applied
     host = mount(CptHost)
