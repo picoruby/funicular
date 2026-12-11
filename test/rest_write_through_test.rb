@@ -381,6 +381,107 @@ class RestWriteThroughTest < Picotest::Test
       $wt_db.execute("SELECT title, done FROM wt_posts WHERE id = 1")[0])
   end
 
+  # ---- a 304 for a path whose rows another response wrote since ----
+
+  # One id, two representations by the query (a singular resource read
+  # with ?tab=a and ?tab=b). The row holds the last one written, so a
+  # 304 for the first path cannot be answered from it.
+  def test_a_304_is_not_answered_with_what_another_path_wrote
+    $wt_response = tagged([{ "id" => 1, "title" => "tab a" }], "\"a1\"")
+    WtPost.all(tab: "a") { |r, e| }
+    $wt_response = tagged([{ "id" => 1, "title" => "tab b" }], "\"b1\"")
+    WtPost.all(tab: "b") { |r, e| }
+
+    # The server: 304 for If-None-Match "a1", the body without it.
+    $wt_queue = [not_modified, tagged([{ "id" => 1, "title" => "tab a" }], "\"a1\"")]
+    got = nil
+    WtPost.all(tab: "a") { |r, e| got = r }
+    assert_equal("tab a", got[0].title)
+  end
+
+  # The response of create has the id of a record that find read
+  # before, with another representation.
+  def test_find_after_create_does_not_answer_with_the_create_response
+    $wt_response = tagged({ "id" => 7, "title" => "as find shows it" }, "\"f1\"")
+    WtPost.find(7) { |r, e| }
+    $wt_response = ok({ "id" => 7, "title" => "as create answers" })
+    WtPost.create(title: "x") { |r, e| }
+
+    $wt_queue = [not_modified, tagged({ "id" => 7, "title" => "as find shows it" }, "\"f1\"")]
+    got = nil
+    WtPost.find(7) { |r, e| got = r }
+    assert_equal("as find shows it", got.title)
+  end
+
+  def etag_of(path)
+    stored = Funicular::DB.read_meta($wt_db, "http:wt_posts:#{path}")
+    stored && JSON.parse(stored)["etag"]
+  end
+
+  # The use that the merge is for: an index summary and a show detail
+  # fill one row between them. No value is replaced, so both entries
+  # stay and both paths are answered from the replica.
+  def test_representations_that_agree_keep_their_etag_entries
+    $wt_response = tagged([{ "id" => 1, "title" => "a" }], "\"index\"")
+    WtPost.all { |r, e| }
+    $wt_response = tagged({ "id" => 1, "title" => "a", "done" => true }, "\"show\"")
+    WtPost.find(1) { |r, e| }
+    assert_equal("\"index\"", etag_of("/wt_posts"))
+    assert_equal("\"show\"", etag_of("/wt_posts/1"))
+
+    $wt_response = not_modified
+    got = nil
+    WtPost.all { |r, e| got = r }
+    assert_equal({ "If-None-Match" => "\"index\"" }, $wt_headers[2])
+    assert_equal(true, got[0].done)
+    # The same values again replace nothing.
+    $wt_response = tagged({ "id" => 1, "title" => "a", "done" => true }, "\"show\"")
+    WtPost.find(1) { |r, e| }
+    assert_equal("\"index\"", etag_of("/wt_posts"))
+  end
+
+  # A write that replaces a value ends every entry of the table but the
+  # entry of the response that is written.
+  def test_a_replaced_value_ends_the_etag_entries_of_the_table
+    $wt_response = tagged([{ "id" => 1, "title" => "a" }, { "id" => 2, "title" => "b" }], "\"index\"")
+    WtPost.all { |r, e| }
+    $wt_response = tagged({ "id" => 2, "title" => "b" }, "\"show2\"")
+    WtPost.find(2) { |r, e| }
+    $wt_response = tagged([{ "id" => 1, "title" => "digest" }], "\"digests\"")
+    WtDigest.all { |r, e| }
+
+    $wt_response = tagged({ "id" => 1, "title" => "changed" }, "\"show1\"")
+    WtPost.find(1) { |r, e| }
+    assert_nil(etag_of("/wt_posts"))
+    assert_nil(etag_of("/wt_posts/2"))
+    assert_equal("\"show1\"", etag_of("/wt_posts/1"))
+    # The entries of another table stay.
+    assert_equal(false, Funicular::DB.read_meta($wt_db, "http:wt_digests:/wt_posts").nil?)
+  end
+
+  def test_an_update_that_changes_a_value_ends_the_etag_entries
+    $wt_response = tagged([{ "id" => 1, "title" => "a" }], "\"index\"")
+    WtPost.all { |r, e| }
+    post = WtPost.new({ "id" => 1, "title" => "a" })
+    $wt_response = ok({ "id" => 1, "title" => "edited" })
+    post.update(title: "edited") { |r, e| }
+    assert_nil(etag_of("/wt_posts"))
+  end
+
+  # null is a value that the server sent: a value over it is a new fill,
+  # a null over a value is a replacement.
+  def test_a_null_over_a_value_ends_the_entries_and_a_value_over_null_does_not
+    $wt_response = tagged([{ "id" => 1, "title" => nil }], "\"index\"")
+    WtPost.all { |r, e| }
+    $wt_response = ok({ "id" => 1, "title" => "filled" })
+    WtPost.find(1) { |r, e| }
+    assert_equal("\"index\"", etag_of("/wt_posts"))
+
+    $wt_response = ok({ "id" => 1, "title" => nil })
+    WtPost.find(1) { |r, e| }
+    assert_nil(etag_of("/wt_posts"))
+  end
+
   def test_absorb_lands_rows_like_a_fetch
     WtPost.absorb([{ "id" => 1, "title" => "ssr", "done" => 1 },
                    { "id" => 2, "title" => "seeded" }])

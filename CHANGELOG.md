@@ -199,6 +199,12 @@
   its own. An error status with no `error` key in the body reports
   `{"error" => "HTTP 500"}`; it looked like a success. The session check
   of every other request applies to it too.
+- A 304 was answered with a value that its path did not send. The rows
+  that answer a 304 are shared, and the response of another path, of a
+  `create` or of an `update` wrote the same row. A write that replaces a
+  value of a row now ends every `ETag` entry of that table, so the next
+  GET of each path is unconditional. A `NULL` that gets a value does not
+  end the entries.
 - `Funicular.load_schemas` sends the schema requests together, one task
   for each request. It sent them one after another, so the wait was the
   sum of all the round trips. In a measurement of the two ways in Chrome
