@@ -105,6 +105,13 @@
 - `HTTP::Response#etag`, `#not_modified?`, `#no_store?`, and
   `HTTP.get(url, headers:)`.
 - `Funicular::Model::Errors.from_hash` and `Errors#to_s`.
+- 21 tags in the bareword DSL: `b`, `i`, `em`, `strong`, `small`, `mark`,
+  `sub`, `sup`, `pre`, `blockquote`, `figure`, `figcaption`, `picture`,
+  `dl`, `dt`, `dd`, `fieldset`, `optgroup`, `datalist`, `tfoot` and
+  `iframe`. A component that defines a method with one of these names now
+  raises `DSLCollisionError` when it loads: rename the method, or declare
+  `allow_dsl_override`. Any other element still goes through `tag`:
+  `tag(:details) { tag(:summary) { "More" } }`.
 
 ### Fixed
 

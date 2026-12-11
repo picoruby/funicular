@@ -50,5 +50,26 @@ module Funicular
     def canvas: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
     def br: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
     def hr: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def b: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def i: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def em: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def strong: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def small: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def mark: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def sub: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def sup: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def pre: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def blockquote: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def figure: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def figcaption: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def picture: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def dl: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def dt: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def dd: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def fieldset: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def optgroup: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def datalist: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def tfoot: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
+    def iframe: (?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Element
   end
 end

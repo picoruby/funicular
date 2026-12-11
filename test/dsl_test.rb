@@ -29,6 +29,34 @@ class DSLTest < Picotest::Test
     assert_equal(2, vnode.children[1].children.size)
   end
 
+  def test_text_and_structure_tags_build_elements
+    klass = Class.new(Funicular::Component) do
+      def render
+        div do
+          strong { "s" }
+          # A local variable named i: with a block, i is still the tag.
+          ["x"].each_with_index do |item, i|
+            i(class: "n#{i}") { item }
+            i { item }
+          end
+          dl do
+            dt { "term" }
+            dd { "definition" }
+          end
+          figure do
+            figcaption { "caption" }
+          end
+        end
+      end
+    end
+
+    vnode = klass.new.build_vdom
+
+    assert_equal(["strong", "i", "i", "dl", "figure"], vnode.children.map { |c| c.tag })
+    assert_equal("n0", vnode.children[1].props[:class])
+    assert_equal(["dt", "dd"], vnode.children[3].children.map { |c| c.tag })
+  end
+
   def test_defining_reserved_tag_name_raises_at_class_definition
     assert_raise(Funicular::DSLCollisionError) do
       Class.new(Funicular::Component) do
