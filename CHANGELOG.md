@@ -23,6 +23,14 @@
   hook that patches in every update never settles, and raises
   `Funicular::UpdateLoopError` after 50 renders in a row: give the patch a
   condition.
+- A child component that gets a lambda from its parent
+  (`component(Row, on_pick: -> { ... })`) keeps its instance and its state
+  when the parent renders again. The parent made a new child in every
+  render, because a lambda is a new object each time: the child lost its
+  state and ran `component_mounted` again. The child now renders with the
+  new props and binds its events again. A change of a data prop still makes
+  a new child, unless the child has `preserve: true`. To get a new child on
+  purpose, change its `key:`.
 - `Component#updating?` is false in `component_updated` and in the
   `component_mounted` of a child that an update added. These hooks now run
   after the update. A page that navigates from `component_mounted` under a
@@ -111,6 +119,9 @@
   suspense resource that resolves, for example) no longer mounts the new
   children a second time. The component kept the old virtual DOM until
   the hooks returned.
+- A child with `preserve: true` calls the lambda of the parent's last
+  render. A handler bound straight to a prop (`onclick: props[:on_pick]`)
+  kept the lambda of the render that first made the element.
 - The component highlighter no longer changes the `position` of a component
   root. `funicular_debug.css` set `position: relative !important` on every
   root, so a root with `position: fixed`, `absolute` or `sticky` (a modal

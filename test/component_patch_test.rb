@@ -112,6 +112,7 @@ class ComponentPatchTest < Picotest::Test
     JS.global.eval(FAKE_DOM)
     define_components
     $cpt_log = []
+    $cpt_renders = 0
   end
 
   def define_components
@@ -223,6 +224,60 @@ class ComponentPatchTest < Picotest::Test
       end
     end
 
+    # A child with a state of its own and a handler from its parent.
+    Object.const_set(:CptCounter, Class.new(Funicular::Component))
+    CptCounter.class_eval do
+      def initialize_state
+        { count: 0 }
+      end
+
+      def component_mounted
+        $cpt_log << :counter_mounted
+      end
+
+      def render
+        $cpt_renders += 1
+        div do
+          span(id: "count") { state[:count].to_s }
+          span(id: "label") { props[:label].to_s }
+          button(id: "inc", onclick: -> { patch(count: state[:count] + 1) }) { "+" }
+          button(id: "pick", onclick: props[:on_pick]) { "pick" }
+        end
+      end
+    end
+
+    # Gives the child a handler: a lambda (a new one in each render) or
+    # a Method (equal in each render), with or without preserve.
+    Object.const_set(:CptOwner, Class.new(Funicular::Component))
+    CptOwner.class_eval do
+      def initialize_state
+        { n: 0, label: "a" }
+      end
+
+      def pick
+        $cpt_log << "picked by method"
+      end
+
+      def render
+        # The lambda keeps the n of its render, so the log tells which
+        # render's lambda ran.
+        n = state[:n]
+        on_pick = if props[:handler] == :method
+          method(:pick)
+        else
+          -> { $cpt_log << "picked:#{n}" }
+        end
+        div do
+          span(id: "n") { state[:n].to_s }
+          if props[:preserve]
+            component(CptCounter, on_pick: on_pick, label: state[:label], preserve: true)
+          else
+            component(CptCounter, on_pick: on_pick, label: state[:label])
+          end
+        end
+      end
+    end
+
     # Derives a value in component_updated and stores it: the patch has
     # a condition, so the second update finds nothing to change.
     Object.const_set(:CptMeasured, Class.new(Funicular::Component))
@@ -259,10 +314,16 @@ class ComponentPatchTest < Picotest::Test
     end
   end
 
-  def mount(component_class)
-    component = component_class.new
+  def mount(component_class, props = {})
+    component = component_class.new(props)
     component.mount(JS.global.eval("document.body"))
     component
+  end
+
+  # The handler runs as a task of its own: give it time to end.
+  def click(id)
+    JS.global.eval("document.getElementById('#{id}').dispatchEvent(new Event('click'))")
+    wait(20)
   end
 
   # In steps of 10 ms: the Node runner ends a run in which no task ran
@@ -364,6 +425,64 @@ class ComponentPatchTest < Picotest::Test
     assert_equal("hel", parent.state[:note])
     wait(120)
     assert_equal("hel", text_of("echo"))
+  end
+
+  # ---- the children of a patched component ----
+
+  def test_child_with_a_lambda_prop_keeps_its_state
+    owner = mount(CptOwner)
+    click("inc")
+    assert_equal("1", text_of("count"))
+
+    # The lambda is a new object in each render. That alone does not
+    # make a new child.
+    owner.patch(n: 1)
+    assert_equal("1", text_of("n"))
+    assert_equal("1", text_of("count"))
+    assert_equal([:counter_mounted], $cpt_log)
+
+    # The child calls the lambda of the last render.
+    click("pick")
+    assert_equal([:counter_mounted, "picked:1"], $cpt_log)
+  end
+
+  def test_preserved_child_calls_the_lambda_of_the_last_render
+    owner = mount(CptOwner, preserve: true)
+    click("inc")
+    owner.patch(n: 1)
+    assert_equal("1", text_of("count"))
+    click("pick")
+    assert_equal([:counter_mounted, "picked:1"], $cpt_log)
+  end
+
+  def test_child_with_a_method_prop_is_not_rendered_again
+    owner = mount(CptOwner, handler: :method)
+    assert_equal(1, $cpt_renders)
+    owner.patch(n: 1)
+    # method(:pick) is equal in each render: nothing changed for the child.
+    assert_equal(1, $cpt_renders)
+    click("pick")
+    assert_equal([:counter_mounted, "picked by method"], $cpt_log)
+  end
+
+  def test_child_without_preserve_is_replaced_when_a_data_prop_changes
+    owner = mount(CptOwner)
+    click("inc")
+    assert_equal("1", text_of("count"))
+    owner.patch(label: "b")
+    assert_equal("b", text_of("label"))
+    # A new instance: its state starts again.
+    assert_equal("0", text_of("count"))
+    assert_equal([:counter_mounted, :counter_mounted], $cpt_log)
+  end
+
+  def test_preserved_child_keeps_its_state_when_a_data_prop_changes
+    owner = mount(CptOwner, preserve: true)
+    click("inc")
+    owner.patch(label: "b")
+    assert_equal("b", text_of("label"))
+    assert_equal("1", text_of("count"))
+    assert_equal([:counter_mounted], $cpt_log)
   end
 
   # ---- a patch from the same task, inside the update ----
