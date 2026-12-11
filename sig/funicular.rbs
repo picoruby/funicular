@@ -19,6 +19,7 @@ module Funicular
   def self.first_element_child: (JS::Element container_element) -> JS::Element?
 
   def self.load_schemas: (Hash[singleton(Model), String] models) ?{ () -> void } -> void
+  def self.__spawn_schema_request: (untyped model_class, String schema_name, Array[untyped] errors, Proc settle) -> Task
   def self.__request_schema: (untyped model_class, String schema_name, Array[untyped] errors, Proc settle) -> nil
   def self.__settle_boot_barrier: (Array[untyped] errors) ?{ () -> void } -> nil
   def self.__boot_for_start: () -> bool

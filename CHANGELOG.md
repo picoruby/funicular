@@ -199,6 +199,11 @@
   its own. An error status with no `error` key in the body reports
   `{"error" => "HTTP 500"}`; it looked like a success. The session check
   of every other request applies to it too.
+- `Funicular.load_schemas` sends the schema requests together, one task
+  for each request. It sent them one after another, so the wait was the
+  sum of all the round trips. In a measurement of the two ways in Chrome
+  (85 requests, a server that answers in 40 ms), the time went from 3.8 s
+  to 0.6 s. The caller continues after all schemas are loaded, as before.
 - A navigation that changes only the query (`/drawings?open=1` to
   `/drawings?open=2`, by `link_to`, `navigate` or the back button)
   renders the page. The router compared the path alone and did nothing,

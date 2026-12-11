@@ -223,6 +223,10 @@ set is only a valid boot when no replica models are declared -- replica models
 with zero loaded schemas would mean mounting components over nonexistent
 tables, so that is a boot failure too.
 
+`load_schemas` makes one task for each schema request, so the requests are
+out together. The caller continues after all the tasks end. A request task
+that ends with an exception settles its slot as a failure.
+
 The schema fingerprint covers only what affects SQLite DDL -- table names,
 column names and types, and the id type. Endpoint or validation changes on
 the server do NOT rebuild the replica. The fingerprint is the canonical
