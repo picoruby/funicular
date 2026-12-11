@@ -105,6 +105,15 @@
 - `HTTP::Response#etag`, `#not_modified?`, `#no_store?`, and
   `HTTP.get(url, headers:)`.
 - `Funicular::Model::Errors.from_hash` and `Errors#to_s`.
+- The compiler stops on an application class that takes the name of a
+  built-in class or module of PicoRuby, for example
+  `class Task < Funicular::Model` (`Task`, `Thread`, `File`, `Time` and
+  `Data` are built in). Such a file compiled, and the browser then raised
+  `superclass mismatch for class Task`. The message names the file and the
+  line, and shows the way out: another name with `table_name "tasks"`, or a
+  module of the application. `rake copy_wasm` writes the list of built-in
+  names from the runtime. The check needs the `prism` gem (a default gem
+  from Ruby 3.3); without it the compiler works as before.
 - 21 tags in the bareword DSL: `b`, `i`, `em`, `strong`, `small`, `mark`,
   `sub`, `sup`, `pre`, `blockquote`, `figure`, `figcaption`, `picture`,
   `dl`, `dt`, `dd`, `fieldset`, `optgroup`, `datalist`, `tfoot` and

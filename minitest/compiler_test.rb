@@ -131,6 +131,90 @@ class CompilerTest < Minitest::Test
     end
   end
 
+  # --- built-in name collisions ----------------------------------------
+
+  BUILTINS = {
+    "Task" => ["class", "Object"],
+    "File" => ["class", "IO"],
+    "Machine" => ["module", nil]
+  }.freeze
+
+  def collisions_in(source)
+    Dir.mktmpdir do |dir|
+      file = File.join(dir, "a.rb")
+      File.write(file, source)
+      Funicular::Compiler.builtin_collisions([file], BUILTINS).map { |m| m.sub("#{dir}/", "") }
+    end
+  end
+
+  def test_builtin_constants_reads_the_vendored_list
+    table = Funicular::Compiler.builtin_constants
+    skip "no vendored list in this checkout" if table.empty?
+
+    assert_equal ["class", "Object"], table["Task"]
+    assert_equal ["class", "IO"], table["File"]
+    assert_equal "module", table["Kernel"].first
+    assert_equal ["class", nil], table["BasicObject"]
+  end
+
+  def test_builtin_constants_is_empty_without_the_list
+    assert_empty Funicular::Compiler.builtin_constants("/does/not/exist")
+  end
+
+  def test_class_with_a_builtin_name_and_another_superclass_is_a_collision
+    problems = collisions_in("# a model\nclass Task < Funicular::Model\nend\n")
+
+    assert_equal 1, problems.size
+    assert_includes problems.first, "a.rb:2: class Task < Funicular::Model"
+    assert_includes problems.first, "superclass Object"
+  end
+
+  def test_kind_mismatch_is_a_collision
+    assert_includes collisions_in("module Task\nend\n").first, "built-in class"
+    assert_includes collisions_in("class Machine\nend\n").first, "built-in module"
+  end
+
+  def test_opening_a_builtin_again_is_not_a_collision
+    assert_empty collisions_in("class Task\nend\n")
+    assert_empty collisions_in("class Task < Object\nend\n")
+    assert_empty collisions_in("class ::File < ::IO\nend\n")
+    assert_empty collisions_in("module Machine\nend\n")
+  end
+
+  def test_other_names_and_nested_definitions_are_not_collisions
+    assert_empty collisions_in("class TaskItem < Funicular::Model\nend\n")
+    assert_empty collisions_in("module MyApp\n  class Task < Funicular::Model\n  end\nend\n")
+    assert_empty collisions_in("class MyApp::Task < Funicular::Model\nend\n")
+  end
+
+  def test_file_with_a_syntax_error_is_left_to_mrbc
+    assert_empty collisions_in("class Task < Funicular::Model\n")
+  end
+
+  def test_check_raises_with_every_collision_and_the_way_out
+    Rails.reset_stub!
+    Rails.env_name = "test"
+    Dir.mktmpdir do |dir|
+      FileUtils.mkdir_p(File.join(dir, "models"))
+      File.write(File.join(dir, "models", "task.rb"), "class Task < Funicular::Model\nend\n")
+      File.write(File.join(dir, "models", "thread.rb"), "class Thread < Funicular::Model\nend\n")
+      compiler = make_compiler(source_dir: dir, output_file: File.join(dir, "build", "app.mrb"))
+      compiler.send(:gather_source_files)
+      skip "no vendored list in this checkout" if Funicular::Compiler.builtin_constants.empty?
+
+      error = assert_raises(Funicular::Compiler::BuiltinCollisionError) do
+        compiler.send(:check_builtin_collisions!)
+      end
+      assert_includes error.message, "models/task.rb:1: class Task < Funicular::Model"
+      assert_includes error.message, "models/thread.rb:1: class Thread < Funicular::Model"
+      assert_includes error.message, "table_name"
+      # The temp file of gather_source_files does not stay behind.
+      refute File.exist?(compiler.instance_variable_get(:@env_file))
+    ensure
+      Rails.reset_stub!
+    end
+  end
+
   # --- compile_to_mrb (spawns the mrbc command) ------------------------
   #
   # `true`/`false` stand in for `node mrbc.js ...`: both ignore their argv, so

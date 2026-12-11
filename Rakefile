@@ -115,6 +115,50 @@ task :copy_wasm do
   end
   File.write(File.join(test_runtime_dest, "VERSION"), "#{picoruby_version}\n")
   puts "  copied picoruby-test-node (#{picoruby_version})"
+
+  # ------------------------------------------------------------------
+  # 4) The built-in classes and modules, for Funicular::Compiler
+  # ------------------------------------------------------------------
+  # The compiler stops on an application class that takes the name of a
+  # built-in one (`class Task < Funicular::Model`). The list comes from
+  # the test runtime: wasm-runner.mjs loads it from the picoruby build
+  # directory, the default source of step 3. The browser runtime has a
+  # few more gems, so their classes are not in the list.
+  builtin_file = File.join(picoruby_dest, "BUILTIN_CONSTANTS")
+  wasm_runner = File.expand_path("../picoruby-wasm/tools/wasm-runner.mjs", __dir__)
+  if ENV["PICORUBY_WASM_TEST_DIR"]
+    puts "  kept picoruby/BUILTIN_CONSTANTS (PICORUBY_WASM_TEST_DIR is set)"
+  elsif !File.exist?(wasm_runner)
+    abort "Missing #{wasm_runner}"
+  else
+    require "open3"
+    require "tmpdir"
+
+    lines = Dir.mktmpdir do |dir|
+      script = File.join(dir, "builtin_constants.rb")
+      File.write(script, <<~RUBY)
+        require 'funicular'
+        Object.constants.sort.each do |name|
+          value = Object.const_get(name)
+          if value.is_a?(Class)
+            puts "BUILTIN class \#{name} \#{value.superclass}"
+          elsif value.is_a?(Module)
+            puts "BUILTIN module \#{name}"
+          end
+        end
+      RUBY
+      output, status = Open3.capture2e(ENV["NODE"] || "node", wasm_runner, script)
+      abort "wasm-runner failed:\n#{output}" unless status.success?
+      # BasicObject has no superclass: no space at the end of its line.
+      output.lines.grep(/\ABUILTIN /).map { |line| line.sub("BUILTIN ", "").rstrip + "\n" }
+    end
+    # Picotest is in the test runtime only.
+    lines.reject! { |line| line.split[1] == "Picotest" }
+    abort "wasm-runner listed no constants" if lines.empty?
+
+    File.write(builtin_file, lines.join)
+    puts "  wrote picoruby/BUILTIN_CONSTANTS (#{lines.size} names)"
+  end
 end
 
 # Make sure the wasm artifacts are refreshed before the gem is packaged for release.
