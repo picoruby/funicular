@@ -32,21 +32,30 @@ module Funicular
         cc.to_s.downcase.include?("no-store")
       end
 
+      # True for a status that is not 2xx, and for a 2xx body that has
+      # something under "error" or "errors". An empty value there (nil,
+      # false, "", [] or {}) is no error: a record may have an attribute
+      # with one of these names.
       def error?
         return false if not_modified?
         return true unless @ok
-        return false unless @data.is_a?(Hash)
-        @data["error"] || @data["errors"]
+        data = @data
+        return false unless data.is_a?(Hash)
+        error_value?(data["error"]) || error_value?(data["errors"])
       end
 
       # errors may be a String, an Array of messages, or -- the
       # ActiveModel::Errors#as_json shape -- a Hash of attribute name
       # to messages. Every shape flattens to one String here; Model
       # keeps the Hash shape as a Funicular::Model::Errors.
+      # nil when the body has no message: no such key, or an empty value.
       def error_message
-        return nil unless @data.is_a?(Hash)
-        return @data["error"] if @data["error"]
-        errors = @data["errors"]
+        data = @data
+        return nil unless data.is_a?(Hash)
+        error = data["error"]
+        return error if error_value?(error)
+        errors = data["errors"]
+        return nil unless error_value?(errors)
         if errors.is_a?(Array)
           errors.join(", ")
         elsif errors.is_a?(Hash)
@@ -59,6 +68,15 @@ module Funicular
         else
           errors
         end
+      end
+
+      private
+
+      # False for nil, false, "", [] and {}.
+      def error_value?(value)
+        return false if value.nil? || value == false
+        return !value.empty? if value.is_a?(String) || value.is_a?(Array) || value.is_a?(Hash)
+        true
       end
     end
 

@@ -66,6 +66,11 @@
 - A handler does not run on a component that is no longer mounted. An
   event that waited in its queue while another handler unmounted the
   component is dropped.
+- `Funicular::HTTP::Response#error?` takes an empty value under `"error"`
+  or `"errors"` (`nil`, `false`, `""`, `[]`, `{}`) as no error, and it
+  returns `true` or `false`. A 2xx response for a record with
+  `errors: []` was a failure. `error_message` returns `nil` for an empty
+  value.
 
 ### Added
 

@@ -12,6 +12,7 @@ module Funicular
       def no_store?: () -> bool
       def error?: () -> bool
       def error_message: () -> String?
+      private def error_value?: (untyped value) -> bool
     end
 
     def self.get: (String url, ?headers: Hash[String, String]?) { (Response) -> void } -> void
