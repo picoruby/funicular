@@ -226,6 +226,7 @@ module Funicular
 
           # Skip event handlers (handled by bind_events)
           next if VDOM.event_attribute?(normalized_key)
+          next if VDOM.behavior_prop?(key_str)
 
           # Skip updating value for focused input/textarea elements
           if key_str == "value"
@@ -305,6 +306,7 @@ module Funicular
             key_str = key.to_s
             normalized_key = key_str.downcase
             next if VDOM.event_attribute?(normalized_key)
+            next if VDOM.behavior_prop?(key_str)
             if VDOM.blocked_attribute?(normalized_key, value)
               puts "[WARN] Funicular: Blocked potentially malicious value for attribute '#{key_str}'."
               next

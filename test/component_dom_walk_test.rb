@@ -46,7 +46,7 @@ class ComponentDomWalkTest < Picotest::Test
       @child_nodes[@child_nodes.index { |n| n.equal?(old_node) }] = new_node
     end
 
-    def addEventListener(name)
+    def addEventListener(name, stop_propagation: false)
       @listeners << name
     end
 
@@ -71,7 +71,7 @@ class ComponentDomWalkTest < Picotest::Test
       end
     end
 
-    def addEventListener(name)
+    def addEventListener(name, stop_propagation: false)
       @listeners << name
     end
 

@@ -723,11 +723,20 @@ module Funicular
 
         event_name = key_str[2..-1]&.downcase || ""
         event_types << event_name
+        stops = stops_propagation?(vnode.props[:stop_propagation], event_name)
+
+        # Every handler block starts with `next unless @mounted`. A
+        # handler runs as a task after the event dispatch, and an event
+        # can wait in its queue while another handler unmounts this
+        # component (a link in a row with an onclick): that event is
+        # dropped, because its handler would read the state of a
+        # component that is gone.
 
         # addEventListener expects a block, not a Proc
         callback_id = case value
         when Symbol
-          result = dom_element.addEventListener(event_name) do |event|
+          result = dom_element.addEventListener(event_name, stop_propagation: stops) do |event|
+            next unless @mounted
             begin
               self.send(value, event)
             rescue => e
@@ -738,7 +747,8 @@ module Funicular
           end
           result
         when Method
-          result = dom_element.addEventListener(event_name) do |event|
+          result = dom_element.addEventListener(event_name, stop_propagation: stops) do |event|
+            next unless @mounted
             begin
               # @type var value: Method
               # Check if Method expects arguments (arity)
@@ -755,7 +765,8 @@ module Funicular
           end
           result
         when Proc
-          result = dom_element.addEventListener(event_name) do |event|
+          result = dom_element.addEventListener(event_name, stop_propagation: stops) do |event|
+            next unless @mounted
             begin
               # @type var value: Proc
               # Check if Proc expects arguments (arity)
@@ -979,10 +990,21 @@ module Funicular
       end
     end
 
+    # A link stops its click (stop_propagation: true unless the caller
+    # passes false). The handlers run as tasks in no fixed order: with an
+    # onclick on an ancestor (a table row), the handler of the row could
+    # navigate first, and the click on the link would go to the page of
+    # the row. An onclick: of the caller runs before the navigation.
+    #
+    # No preventDefault here: the handler runs after the dispatch, where
+    # it has no effect. The picoruby-wasm listener calls it in the
+    # dispatch for a click on an <a>.
     def build_link_to(h, path, method: :get, **options, &block)
+      own_onclick = options[:onclick]
       merged_options = options.merge(href: path)
+      merged_options[:stop_propagation] = true unless options.key?(:stop_propagation)
       merged_options[:onclick] = ->(event) {
-        event.preventDefault
+        call_event_handler(own_onclick, event) if own_onclick
         if method.to_s.downcase.to_sym == :get
           handle_link_click(path)
         else
@@ -992,11 +1014,16 @@ module Funicular
       h.a(merged_options, &block)
     end
 
+    # As build_link_to: the click stops here, and an onclick: of the
+    # caller runs before the request.
     def build_button_to(h, path, method: :post, **options, &block)
-      merged_options = options.merge(
-        type: options[:type] || "button",
-        onclick: -> { handle_link_with_method(path, method) }
-      )
+      own_onclick = options[:onclick]
+      merged_options = options.merge(type: options[:type] || "button")
+      merged_options[:stop_propagation] = true unless options.key?(:stop_propagation)
+      merged_options[:onclick] = ->(event) {
+        call_event_handler(own_onclick, event) if own_onclick
+        handle_link_with_method(path, method)
+      }
       h.button(merged_options, &block)
     end
 
@@ -1070,6 +1097,35 @@ module Funicular
         next unless children.equal?(@child_components) || child_component?(child)
         child.mounted = true
         child.component_mounted if child.respond_to?(:component_mounted)
+      end
+    end
+
+    # The stop_propagation prop of an element: true stops every event the
+    # element has a handler for, a Symbol or a String names one event
+    # (:click), and an Array names several.
+    def stops_propagation?(setting, event_name)
+      return false unless setting
+      return true if setting == true
+      if setting.is_a?(Array)
+        i = 0
+        while i < setting.length
+          return true if setting[i].to_s.downcase == event_name
+          i += 1
+        end
+        return false
+      end
+      setting.to_s.downcase == event_name
+    end
+
+    # Call a handler as bind_events does: a Symbol names a method of the
+    # component, a Method or a Proc takes the event when it has a parameter.
+    def call_event_handler(handler, event)
+      if handler.is_a?(Symbol)
+        send(handler, event)
+      elsif handler.arity == 0
+        handler.call
+      else
+        handler.call(event)
       end
     end
 

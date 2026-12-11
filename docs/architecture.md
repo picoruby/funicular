@@ -57,6 +57,20 @@ VDOM by calling `render`, diffs it against the previous VDOM with `Differ`,
 and applies the result with `Patcher`. Event handlers are native DOM listeners,
 re-bound on each render.
 
+A handler does not run in the event dispatch. The listener puts the event in
+a queue, and the handler runs as a task after the dispatch. That is why a
+handler can call `fetch` and `await`. It has three effects:
+
+- `event.preventDefault` and `event.stopPropagation` in a handler are too
+  late. The picoruby-wasm listener calls `preventDefault` in the dispatch for
+  a `submit` and for a click on an `<a>`. The `stop_propagation:` prop of an
+  element makes the listener call `stopPropagation` in the dispatch.
+- The handlers of one click on nested elements run in no fixed order.
+  `link_to` and `button_to` set `stop_propagation: true` for that reason.
+- An event can wait in its queue while another handler unmounts the
+  component. Every handler block starts with `next unless @mounted`, and
+  such an event is dropped.
+
 One round of `patch()` has three steps:
 
 - `component_will_update`

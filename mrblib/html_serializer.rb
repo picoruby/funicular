@@ -16,7 +16,7 @@ module Funicular
       ]
 
       # Props that must never be emitted as HTML attributes.
-      SKIP_PROPS = %i[ref key]
+      SKIP_PROPS = %i[ref key stop_propagation]
 
       RAW_TEXT_ELEMENTS = %w[textarea title style]
 

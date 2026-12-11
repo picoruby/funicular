@@ -133,6 +133,12 @@ module Funicular
       normalized.start_with?('javascript:') || normalized.start_with?('vbscript:')
     end
 
+    # A prop that tells Funicular how to bind the element and is not an
+    # HTML attribute. stop_propagation: see Component#bind_events.
+    def self.behavior_prop?(name)
+      name.to_s == "stop_propagation"
+    end
+
     def self.blocked_attribute?(name, value)
       normalized_name = name.to_s.downcase
       event_attribute?(normalized_name) ||
@@ -311,6 +317,8 @@ module Funicular
           if VDOM.event_attribute?(normalized_key)
             # Event handlers are handled by Funicular::Component and should not be set as attributes.
             # warn "Funicular: Attempted to set event handler '#{key_str}' as an attribute. This will be ignored."
+          elsif VDOM.behavior_prop?(key_str)
+            # Read by Funicular::Component#bind_events; not an attribute.
           elsif VDOM.blocked_attribute?(normalized_key, value)
             # Prevent active HTML content and unsafe URL schemes.
             puts "[WARN] Funicular: Blocked potentially malicious value for attribute '#{key_str}'."

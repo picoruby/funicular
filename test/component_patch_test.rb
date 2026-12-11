@@ -108,6 +108,19 @@ class ComponentPatchTest < Picotest::Test
         getElementById(id) { return this._find(id); }
       };
       globalThis.document = new Document();
+      // One click as a browser delivers it: to the target, then to every
+      // ancestor, until a listener stops the propagation. An EventTarget
+      // has no tree, so the walk is here. cancelBubble is true once
+      // stopPropagation ran.
+      globalThis.bubbleClick = function (id) {
+        let node = document.getElementById(id);
+        while (node) {
+          const event = new Event('click');
+          node.dispatchEvent(event);
+          if (event.cancelBubble) break;
+          node = node.parentNode;
+        }
+      };
     })();
   FUNICULAR_FAKE_DOM
 
@@ -356,6 +369,62 @@ class ComponentPatchTest < Picotest::Test
     end
   end
 
+  # A table row with a handler, and controls in it.
+  def define_row_components
+    return if Object.const_defined?(:CptRow)
+
+    Object.const_set(:CptRow, Class.new(Funicular::Component))
+    CptRow.class_eval do
+      def initialize_state
+        { stop: true }
+      end
+
+      def render
+        div(id: "row", onclick: -> { $cpt_log << :row }) do
+          button(id: "plain", onclick: -> { $cpt_log << :plain }) { "plain" }
+          button(id: "stop", onclick: -> { $cpt_log << :stop },
+                 stop_propagation: state[:stop]) { "stop" }
+          button(id: "stop-click", onclick: -> { $cpt_log << :stop_click },
+                 stop_propagation: :click) { "stop click" }
+          button(id: "stop-other", onclick: -> { $cpt_log << :stop_other },
+                 stop_propagation: [:keydown, :input]) { "stop other" }
+          link_to("/next", id: "link", onclick: ->(event) { $cpt_log << [:link, event[:type]] }) { "link" }
+          link_to("/next", id: "open-link", stop_propagation: false) { "open link" }
+          button_to("/rows/1", id: "button-to", onclick: -> { $cpt_log << :button_to }) { "button" }
+          button(id: "toggle", onclick: -> { patch(stop: false) }, stop_propagation: true) { "toggle" }
+        end
+      end
+
+      # No router and no HTTP in this test: record the call.
+      def handle_link_click(path)
+        $cpt_log << [:navigate, path]
+      end
+
+      def handle_link_with_method(path, method)
+        $cpt_log << [:request, method, path]
+      end
+    end
+
+    # The inner handler unmounts the component; the outer one reads state.
+    Object.const_set(:CptLeaving, Class.new(Funicular::Component))
+    CptLeaving.class_eval do
+      def initialize_state
+        { rows: [1] }
+      end
+
+      def render
+        div(id: "outer", onclick: -> { $cpt_log << [:outer, state[:rows].length] }) do
+          button(id: "leave", onclick: -> { $cpt_log << :leave; unmount }) { "leave" }
+        end
+      end
+    end
+  end
+
+  def bubble_click(id)
+    JS.global.eval("bubbleClick('#{id}')")
+    wait(20)
+  end
+
   SVG_NAMESPACE = "http://www.w3.org/2000/svg"
   HTML_NAMESPACE = "http://www.w3.org/1999/xhtml"
 
@@ -539,6 +608,85 @@ class ComponentPatchTest < Picotest::Test
   end
 
   # ---- a patch from the same task, inside the update ----
+
+  # ---- a control in an element that has a handler ----
+
+  def test_click_reaches_the_ancestor_without_stop_propagation
+    define_row_components
+    mount(CptRow)
+    bubble_click("plain")
+    assert_equal([:plain, :row], $cpt_log.sort_by { |e| e.to_s })
+  end
+
+  def test_stop_propagation_keeps_the_click_from_the_ancestor
+    define_row_components
+    mount(CptRow)
+    bubble_click("stop")
+    assert_equal([:stop], $cpt_log)
+    # The prop is not an HTML attribute.
+    assert_equal("", JS.global.eval("String(document.getElementById('stop').getAttribute('stop_propagation') || '')").to_s)
+  end
+
+  def test_stop_propagation_takes_event_names
+    define_row_components
+    mount(CptRow)
+    bubble_click("stop-click")
+    assert_equal([:stop_click], $cpt_log)
+
+    $cpt_log = []
+    bubble_click("stop-other")
+    assert_equal([:row, :stop_other], $cpt_log.sort_by { |e| e.to_s })
+  end
+
+  def test_stop_propagation_follows_the_last_render
+    define_row_components
+    component = mount(CptRow)
+    bubble_click("toggle")
+    # Wait for the end of the render. A render takes off every handler and
+    # binds them again, and other tasks run in between: a click that
+    # arrives in that time finds no handler.
+    20.times do
+      break if component.state[:stop] == false && !component.updating?
+      wait(10)
+    end
+    wait(30)
+    assert_equal([], $cpt_log)
+    bubble_click("stop")
+    assert_equal([:row, :stop], $cpt_log.sort_by { |e| e.to_s })
+  end
+
+  def test_link_to_stops_the_click_and_calls_its_onclick_first
+    define_row_components
+    mount(CptRow)
+    bubble_click("link")
+    assert_equal([[:link, "click"], [:navigate, "/next"]], $cpt_log)
+  end
+
+  def test_link_to_lets_the_click_through_on_request
+    define_row_components
+    mount(CptRow)
+    bubble_click("open-link")
+    assert_equal([[:navigate, "/next"], :row], $cpt_log.sort_by { |e| e.to_s })
+  end
+
+  def test_button_to_stops_the_click_and_calls_its_onclick_first
+    define_row_components
+    mount(CptRow)
+    bubble_click("button-to")
+    assert_equal([:button_to, [:request, :post, "/rows/1"]], $cpt_log)
+  end
+
+  # Both events are in their queues when the first handler unmounts the
+  # component. Whatever the order of the two tasks, a handler never runs
+  # on the component after the unmount.
+  def test_handler_of_an_unmounted_component_does_not_run
+    define_row_components
+    component = mount(CptLeaving)
+    bubble_click("leave")
+    assert_equal(false, component.instance_variable_get(:@mounted) ? true : false)
+    after_leave = $cpt_log.drop_while { |e| e != :leave }
+    assert_equal([:leave], after_leave)
+  end
 
   # ---- SVG ----
 

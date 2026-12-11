@@ -133,6 +133,8 @@ module Funicular
     private def re_render: () -> void
     private def render_update: () -> void
     private def notify_mounted_children: () -> void
+    private def stops_propagation?: (untyped setting, String event_name) -> bool
+    private def call_event_handler: (untyped handler, untyped event) -> untyped
     private def child_component?: (Component component) -> bool
     private def update_hooks_running_in?: (Task task) -> bool
     private def run_update_hooks: (Task task) -> void

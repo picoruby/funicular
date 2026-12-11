@@ -41,8 +41,27 @@
   for the same reason.
 - `svg` and `svg_tag` are reserved names in a component. A component that
   defines a method with one of these names raises `DSLCollisionError`.
+- `link_to` and `button_to` stop the propagation of their click. A handler
+  on an ancestor (an `onclick` on the table row of the link) no longer
+  runs for a click on the link. A listener that needs these clicks (one on
+  `document` that closes a menu) does not get them: pass
+  `stop_propagation: false` to the link.
+- An `onclick:` passed to `link_to` or `button_to` runs before the
+  navigation or the request. It was dropped without a trace.
+- A handler does not run on a component that is no longer mounted. An
+  event that waited in its queue while another handler unmounted the
+  component is dropped.
 
 ### Added
+
+- `stop_propagation:` on an element keeps its events from the handlers of
+  the ancestors: `button(onclick: -> { remove(row) }, stop_propagation:
+  true)`. `true` stops every event the element has a handler for; a Symbol
+  or an Array names the events (`:click`). A handler runs as a task after
+  the event dispatch, so `event.stopPropagation` in a handler is too late;
+  the listener stops the event in the dispatch (needs the
+  `stop_propagation:` option of `JS::Object#addEventListener` in
+  picoruby-wasm). The prop is not written as an HTML attribute.
 
 - `Funicular::HTTP.post`, `patch` and `put` send a multipart body:
   `HTTP.post(url, form: { title: "x", file: js_file })`. A JS `File` or
@@ -156,6 +175,10 @@
   its own. An error status with no `error` key in the body reports
   `{"error" => "HTTP 500"}`; it looked like a success. The session check
   of every other request applies to it too.
+- A click on a `link_to` in an element with an `onclick` ran both
+  handlers, in no fixed order: the handler of the row ran on a component
+  that the navigation had unmounted (`NoMethodError` on its state), or it
+  navigated first and the link went to the wrong page.
 - `Component#patch` keeps a patch that arrives while the component is
   updating. It was dropped without a trace. The usual case: a child loads
   its data in `component_mounted`, the fetch suspends the task, and that
