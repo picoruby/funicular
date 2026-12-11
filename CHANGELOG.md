@@ -105,11 +105,15 @@
 - `HTTP::Response#etag`, `#not_modified?`, `#no_store?`, and
   `HTTP.get(url, headers:)`.
 - `Funicular::Model::Errors.from_hash` and `Errors#to_s`.
+- The bundled PicoRuby runtime has more `Enumerable` and `Array` methods:
+  `count`, `sum`, `sort_by`, `group_by`, `none?`, `find_index`, `flat_map`,
+  `each_slice`, `zip` and others. The runtime before it raised
+  `NoMethodError` for them.
 - The compiler stops on an application class that takes the name of a
   built-in class or module of PicoRuby, for example
   `class Task < Funicular::Model` (`Task`, `Thread`, `File`, `Time` and
   `Data` are built in). Such a file compiled, and the browser then raised
-  `superclass mismatch for class Task`. The message names the file and the
+  `superclass mismatch for Task`. The message names the file and the
   line, and shows the way out: another name with `table_name "tasks"`, or a
   module of the application. `rake copy_wasm` writes the list of built-in
   names from the runtime. The check needs the `prism` gem (a default gem
