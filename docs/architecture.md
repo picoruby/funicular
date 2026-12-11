@@ -57,6 +57,31 @@ VDOM by calling `render`, diffs it against the previous VDOM with `Differ`,
 and applies the result with `Patcher`. Event handlers are native DOM listeners,
 re-bound on each render.
 
+One round of `patch()` has three steps:
+
+- `component_will_update`
+- the render (`updating?` is true from the first step to the end of this one)
+- the hooks: `component_mounted` of each new child, then `component_updated`
+
+A hook can suspend its task. A child that fetches in `component_mounted` does
+that. The component is not updating then, so a `patch()` from another task
+(an input event) renders at once. A `patch()` from inside a hook merges its
+state at once and renders in the next round of the same call. A hook that
+patches in every round raises `Funicular::UpdateLoopError` after 50 rounds.
+The component assigns its VDOM before the hooks run, so a render during a
+suspended hook compares against the DOM of that moment.
+
+The `Differ` decides if a child component is the same child:
+
+- Another component class makes a new child.
+- A changed data prop makes a new child. With `preserve: true` the child
+  keeps its instance and renders again.
+- A changed Proc prop keeps the instance. The child renders again and binds
+  its events again. A lambda written in `render` is a new object in each
+  render, so it does not tell if the child is the same.
+- Equal props (a `Method` from `method(:name)` is equal in each render) do
+  nothing.
+
 Inside `render` (zero-arity as of 0.4.0), `self` is the component, so the
 DSL is bareword: HTML is authored as `div`, custom elements as
 `tag(:custom_element)`, child components as `component`, forms as `form_for`,
@@ -64,7 +89,8 @@ styles as `styles.name(variant)` or `styles[:name]`, resources as
 `resources[:name]`, and routes as `routes.user_path(id)`. Component state is
 explicitly read with `state[:name]` or `state.fetch(:name)`.
 
-Tag and helper names (~46 words) are reserved inside component classes:
+Tag and helper names (72 words: 60 tags and 12 helpers) are reserved inside
+component classes:
 defining one raises `DSLCollisionError` at class-definition time
 (`method_added`) or at first mount (`validate_dsl_conflicts!`, which also
 covers `attr_*` on mruby and included modules). `allow_dsl_override :name`
@@ -267,7 +293,12 @@ deprecated and removed once `refresh :live` ships.
 - `compiler.rb` -- runs the vendored `mrbc` (WebAssembly, via Node.js) to
   compile `app/funicular/**/*.rb` (models, then stores, then components, then
   initializers) into a single `app/assets/builds/app.mrb`. `-g` is added in
-  development for debug symbols.
+  development for debug symbols. Before `mrbc` runs, the compiler reads the
+  sources with Prism and stops on a top-level class that takes the name of a
+  built-in class or module of PicoRuby (`class Task < Funicular::Model`). Such
+  a file compiles, and the browser then raises `superclass mismatch`. The
+  names come from `vendor/picoruby/BUILTIN_CONSTANTS`. Without the `prism`
+  gem there is no check.
 - `middleware.rb` -- development only; watches `app/funicular/` and recompiles on
   change, then invalidates the Propshaft asset cache.
 - `railtie.rb` -- inserts the middleware, exposes view helpers, loads the rake
@@ -301,6 +332,14 @@ deprecated and removed once `refresh :live` ships.
 - `vendor/picoruby/dist/` -- production runtime build
 - `vendor/picoruby/debug/` -- development runtime build (debug symbols)
 - `vendor/mrbc/` -- the mruby compiler (run through Node.js)
+
+It also copies the runtime for the DOM-backed Node.js tests from
+`build/picoruby-wasm-test/bin/` into `vendor/picoruby-test-node/`. Then it
+runs a script on that runtime and writes `vendor/picoruby/BUILTIN_CONSTANTS`:
+the top-level classes and modules of the runtime, one for each line
+(`class Task Object`, `module Machine`). The compiler reads this list. The
+browser runtime has a few more gems than the test runtime (markdown, drb);
+their classes are not in the list.
 
 Because `copy_wasm` reads sibling directories inside the picoruby repository, it
 only works from within that checkout -- see Development below.
