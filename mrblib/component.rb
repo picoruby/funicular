@@ -1,4 +1,9 @@
 module Funicular
+  # Raised by Component#patch when a component does not settle: every
+  # update of it runs patch again (an unconditional patch in
+  # component_updated, for example).
+  class UpdateLoopError < StandardError; end
+
   class Component
     class StateAccessor
       def initialize(state_hash)
@@ -120,6 +125,7 @@ module Funicular
       @event_listeners = [] #: Array[Integer]
       @mounted = false
       @updating = false
+      @pending_patch = nil
       @child_components = [] #: Array[Funicular::Component]
 
       # Initialize suspense state
@@ -418,39 +424,84 @@ module Funicular
       @suspense_definitions ||= {}
     end
 
-    # True while patch is re-rendering this component. Callers that would
-    # re-enter patch from inside that render (for example a child page that
-    # navigates in component_mounted) must take another path, because patch
-    # ignores nested calls.
+    # True while patch is re-rendering this component, its hooks
+    # included. A patch that arrives meanwhile does not render inside the
+    # running update: it waits for the end of it (see patch). A caller
+    # that needs its own render now (the router, for a child page that
+    # navigates in component_mounted) must take another path.
     def updating?
       @updating
     end
 
-    # Update state and trigger re-render
+    # The renders one patch may run in a row: its own, and one for each
+    # round of patches that arrived during the render before.
+    MAX_UPDATE_ROUNDS = 50
+
+    # Update state and trigger re-render.
+    #
+    # A patch that arrives while this component is updating is kept. It
+    # arrives in one of two ways. A hook (component_will_update,
+    # component_updated, a child's component_mounted) calls patch in the
+    # same task. Or the task inside patch is suspended in such a hook (a
+    # child that fetches in component_mounted) and another task, an input
+    # event for example, calls patch. Either way the state is merged at
+    # once, so a handler that reads state sees it, and the task that owns
+    # the update renders once more when its round ends. A component whose
+    # hook patches in every update never settles: that raises
+    # UpdateLoopError after MAX_UPDATE_ROUNDS renders.
     def patch(new_state)
       return unless @mounted
-      return if @updating
 
-      begin
-        @updating = true
-        component_will_update if respond_to?(:component_will_update)
+      # Convert JS::Object values to Ruby native types automatically
+      normalized_state = {} #: Hash[Symbol, untyped]
+      new_state.each do |key, value|
+        normalized_state[key] = normalize_state_value(value)
+      end
 
-        # Convert JS::Object values to Ruby native types automatically
-        normalized_state = {} #: Hash[Symbol, untyped]
-        new_state.each do |key, value|
-          normalized_state[key] = normalize_state_value(value)
-        end
-
+      if @updating
         @state = @state.merge(normalized_state)
         @state_accessor = nil  # Invalidate accessor to reflect new state
-        re_render
+        pending = @pending_patch
+        @pending_patch = pending ? pending.merge(normalized_state) : normalized_state
+        return
+      end
 
-        component_updated if respond_to?(:component_updated)
+      rounds = 0
+      begin
+        @updating = true
+        while true
+          component_will_update if respond_to?(:component_will_update)
+
+          # What arrived since the last render: the patches of the round
+          # before, and a patch during component_will_update. They are
+          # newer than this round's own state, so they go on top.
+          late = @pending_patch
+          @pending_patch = nil
+          normalized_state = normalized_state.merge(late) if late
+
+          @state = @state.merge(normalized_state)
+          @state_accessor = nil  # Invalidate accessor to reflect new state
+          re_render
+
+          component_updated if respond_to?(:component_updated)
+
+          pending = @pending_patch
+          break unless pending
+          rounds += 1
+          if MAX_UPDATE_ROUNDS <= rounds
+            raise UpdateLoopError,
+              "#{self.class} did not settle after #{MAX_UPDATE_ROUNDS} renders in a row: " \
+              "patch(#{pending.keys.join(', ')}) runs in every update. " \
+              "Give the patch in the hook a condition, so that it stops when the state is right."
+          end
+          normalized_state = {} #: Hash[Symbol, untyped]
+        end
       rescue => e
         component_raised(e) if respond_to?(:component_raised)
         raise e
       ensure
         @updating = false
+        @pending_patch = nil
       end
     end
 

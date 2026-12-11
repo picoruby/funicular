@@ -16,6 +16,13 @@
 - A path placeholder the call cannot fill (`Comment.all` against
   `/posts/:post_id/comments` without a `post_id`) raises `ArgumentError`
   instead of sending the literal `:post_id`.
+- A `patch` that a lifecycle hook calls during an update
+  (`component_will_update`, `component_updated`, a child's
+  `component_mounted`) is applied. It was ignored. A hook that patches with
+  a condition (`patch(width: w) unless state[:width] == w`) now works. A
+  hook that patches in every update never settles, and raises
+  `Funicular::UpdateLoopError` after 50 renders in a row: give the patch a
+  condition.
 
 ### Added
 
@@ -89,6 +96,13 @@
 
 ### Fixed
 
+- `Component#patch` keeps a patch that arrives while the component is
+  updating. It was dropped without a trace. The usual case: a child loads
+  its data in `component_mounted`, the fetch suspends the task, and that
+  task is the one inside the parent's `patch`; every `patch` on the parent
+  until the response (an `oninput` handler, a `form_for` field) was lost.
+  Such a patch now merges its state at once, and the component renders once
+  more when the running update ends.
 - The component highlighter no longer changes the `position` of a component
   root. `funicular_debug.css` set `position: relative !important` on every
   root, so a root with `position: fixed`, `absolute` or `sticky` (a modal

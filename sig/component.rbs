@@ -1,4 +1,7 @@
 module Funicular
+  class UpdateLoopError < StandardError
+  end
+
   class Component
     class StateAccessor
       @state: Hash[Symbol, untyped]
@@ -42,6 +45,10 @@ module Funicular
     @suspense_pending_timers: Array[Integer]
     @suspense_states: Hash[Symbol, Symbol]
     @state: Hash[Symbol, untyped]
+    # the state of the patches that arrived during an update, until the
+    # task that owns the update renders them
+    @pending_patch: Hash[Symbol, untyped]?
+    MAX_UPDATE_ROUNDS: Integer
     # validate_dsl_conflicts! runs once per class
     self.@dsl_validated: bool
     attr_reader refs: Hash[Symbol, JS::Object]
