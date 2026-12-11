@@ -229,6 +229,11 @@
   its own. An error status with no `error` key in the body reports
   `{"error" => "HTTP 500"}`; it looked like a success. The session check
   of every other request applies to it too.
+- The bundled PicoRuby runtime has no limit for the length of a String.
+  The limit was 1 MiB: a response body over it (`Model.find` of a large
+  record) stopped the whole application with `RuntimeError: unreachable`.
+  A promise result that the runtime cannot make into a Ruby value now
+  raises in the task that waits for it.
 - A 304 was answered with a value that its path did not send. The rows
   that answer a 304 are shared, and the response of another path, of a
   `create` or of an `update` wrote the same row. A write that replaces a
