@@ -343,8 +343,16 @@ deprecated and removed once `refresh :live` ships.
   sources with Prism and stops on a top-level class that takes the name of a
   built-in class or module of PicoRuby (`class Task < Funicular::Model`). Such
   a file compiles, and the browser then raises `superclass mismatch`. The
-  names come from `vendor/picoruby/BUILTIN_CONSTANTS`. Without the `prism`
-  gem there is no check.
+  names come from `vendor/picoruby/BUILTIN_CONSTANTS`. The gem depends on
+  `prism` for this check and for the order of the files.
+- `Compiler.source_files` gives the order, and the SSR runtime and the test
+  runner use the same list. In `models`, `stores` and `components` the order
+  is the order of the paths, with one change. A file comes after the files
+  that define what its class bodies need: the superclass, and each argument
+  of `include`, `extend` or `prepend`. A file that needs nothing keeps its
+  place. The compiler does not look at a constant in a method body, because
+  the method reads it when it runs. For files that need each other, the
+  compiler writes their names to the log.
 - `middleware.rb` -- development only; watches `app/funicular/` and recompiles on
   change, then invalidates the Propshaft asset cache.
 - `railtie.rb` -- inserts the middleware, exposes view helpers, loads the rake

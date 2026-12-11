@@ -203,7 +203,15 @@
   line, and shows the way out: another name with `table_name "tasks"`, or a
   module of the application. `rake copy_wasm` writes the list of built-in
   names from the runtime. The check needs the `prism` gem (a default gem
-  from Ruby 3.3); without it the compiler works as before.
+  from Ruby 3.3), and the gem depends on it.
+- A file loads after the files that define the superclass and the included
+  modules of its classes. `components/docs/panel.rb` with
+  `class Panel < RequestPanel` loads after
+  `components/requests/request_panel.rb`; the order of the paths gave a
+  `NameError` in the browser. The change is in `models`, `stores` and
+  `components`, each apart, and the SSR runtime and the test runner use
+  the same order. An application that loads today keeps its order. The gem
+  depends on `prism` for this.
 - 21 tags in the bareword DSL: `b`, `i`, `em`, `strong`, `small`, `mark`,
   `sub`, `sup`, `pre`, `blockquote`, `figure`, `figcaption`, `picture`,
   `dl`, `dt`, `dd`, `fieldset`, `optgroup`, `datalist`, `tfoot` and

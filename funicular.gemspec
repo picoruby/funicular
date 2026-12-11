@@ -46,6 +46,9 @@ Gem::Specification.new do |spec|
 
   # Dependencies
   spec.add_dependency "rails", "~> 8.0"
+  # The compiler reads the application sources to order them. Ruby 3.3
+  # and later have prism as a default gem.
+  spec.add_dependency "prism"
 
   # Post-install message
   spec.post_install_message = <<~MSG

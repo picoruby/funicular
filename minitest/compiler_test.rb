@@ -59,6 +59,108 @@ class CompilerTest < Minitest::Test
     assert_equal [], Funicular::Compiler.source_files("/no/such/dir")
   end
 
+  # --- a file comes after the files its class bodies need --------------
+
+  # Writes +sources+ (path under app/funicular => source) and gives the
+  # ordered paths and the circles, both without the directory.
+  def ordered_sources(sources)
+    Dir.mktmpdir do |dir|
+      sources.each do |path, source|
+        FileUtils.mkdir_p(File.dirname(File.join(dir, path)))
+        File.write(File.join(dir, path), source)
+      end
+      strip = ->(file) { file.sub("#{dir}/", "") }
+      files = Funicular::Compiler.source_files(dir).map(&strip)
+      cycles = Funicular::Compiler.source_file_cycles(dir).map { |cycle| cycle.map(&strip) }
+      return [files, cycles]
+    end
+  end
+
+  def test_a_superclass_in_a_later_directory_loads_first
+    files, cycles = ordered_sources(
+      "components/docs/panel.rb" => "class Panel < RequestPanel\nend\n",
+      "components/requests/request_panel.rb" => "class RequestPanel < Funicular::Component\nend\n",
+      "components/app.rb" => "class App < Funicular::Component\nend\n"
+    )
+
+    assert_equal(
+      ["components/app.rb", "components/requests/request_panel.rb", "components/docs/panel.rb"],
+      files
+    )
+    assert_equal [], cycles
+  end
+
+  def test_an_order_that_loads_today_does_not_change
+    files, = ordered_sources(
+      "components/a_base.rb" => "class ABase < Funicular::Component\nend\n",
+      "components/b_child.rb" => "class BChild < ABase\n  def render\n    component(ZLast)\n  end\nend\n",
+      "components/z_last.rb" => "class ZLast < ABase\nend\n"
+    )
+
+    assert_equal ["components/a_base.rb", "components/b_child.rb", "components/z_last.rb"], files
+  end
+
+  def test_an_included_module_loads_first
+    files, = ordered_sources(
+      "components/a_list.rb" => "class AList < Funicular::Component\n  include Sortable\n  extend ::Named\nend\n",
+      "components/concerns/named.rb" => "module Named\nend\n",
+      "components/concerns/sortable.rb" => "module Sortable\nend\n"
+    )
+
+    assert_equal(
+      ["components/concerns/named.rb", "components/concerns/sortable.rb", "components/a_list.rb"],
+      files
+    )
+  end
+
+  def test_a_name_is_read_in_its_scopes_from_the_inside
+    files, = ordered_sources(
+      "components/docs/panel.rb" => "module Docs\n  class Panel < Base\n  end\nend\n",
+      "components/docs/z_base.rb" => "module Docs\n  class Base < Funicular::Component\n  end\nend\n",
+      "components/base.rb" => "class Base < Funicular::Component\nend\n"
+    )
+
+    assert_equal ["components/base.rb", "components/docs/z_base.rb", "components/docs/panel.rb"], files
+  end
+
+  def test_a_chain_of_superclasses_loads_from_the_root
+    files, = ordered_sources(
+      "models/a.rb" => "class A < B\nend\n",
+      "models/b.rb" => "class B < C\nend\n",
+      "models/c.rb" => "class C < Funicular::Model\nend\n"
+    )
+
+    assert_equal ["models/c.rb", "models/b.rb", "models/a.rb"], files
+  end
+
+  def test_the_groups_stay_apart
+    files, = ordered_sources(
+      "models/post.rb" => "class Post < Shared\nend\n",
+      "components/shared.rb" => "class Shared < Funicular::Component\nend\n"
+    )
+
+    assert_equal ["models/post.rb", "components/shared.rb"], files
+  end
+
+  def test_files_that_need_each_other_are_a_circle
+    files, cycles = ordered_sources(
+      "components/a.rb" => "class A < B\nend\nclass C < Funicular::Component\nend\n",
+      "components/b.rb" => "class B < C\nend\n"
+    )
+
+    assert_equal ["components/a.rb", "components/b.rb"], files.sort
+    assert_equal [["components/a.rb", "components/b.rb"]], cycles
+  end
+
+  def test_a_file_with_a_syntax_error_keeps_its_place
+    files, = ordered_sources(
+      "components/a.rb" => "class A < B\n",
+      "components/b.rb" => "class B < Funicular::Component\nend\n"
+    )
+
+    assert_equal ["components/a.rb", "components/b.rb"], files
+  end
+
   # --- node executable lookup ------------------------------------------
 
   def test_node_command_prefers_node_env_var
