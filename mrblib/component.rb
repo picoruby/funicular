@@ -711,10 +711,16 @@ module Funicular
         @event_listeners << callback_id
       end
 
-      # Add debug attribute for DevTools. A node with event handlers is an
-      # Element; the test narrows the type for steep.
-      if Funicular::Debug.enabled? && event_types.length > 0 && dom_element.is_a?(JS::Element)
-        dom_element.setAttribute("data-event-listeners", event_types.join(","))
+      # Debug attribute for DevTools: the event types bound on this element.
+      # An element that has no handler left loses the attribute, so it
+      # always tells the handlers of the last render. The is_a? test
+      # narrows the type for steep.
+      if Funicular::Debug.enabled? && dom_element.is_a?(JS::Element)
+        if event_types.length > 0
+          dom_element.setAttribute("data-event-listeners", event_types.join(","))
+        else
+          dom_element.removeAttribute("data-event-listeners")
+        end
       end
 
       # Recursively bind events for children

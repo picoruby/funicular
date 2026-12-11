@@ -98,6 +98,9 @@
   after the update: the task copies the stylesheet into the application.
 - `Funicular::Testing::DOMTest#input` sets the value it is given. In the
   Node runner it typed the string `"undefined"` for every value.
+- The `data-event-listeners` debug attribute goes away with the handlers.
+  An element that had an event handler kept the attribute after a render
+  that bound none.
 
 ### Removed
 
