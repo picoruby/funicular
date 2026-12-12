@@ -12,6 +12,11 @@ module Funicular
     # cannot become HTML syntax.
     SCRIPTING_ELEMENTS = %w[script]
 
+    # A browser draws an SVG element only when the element is in this
+    # namespace. An HTML parser gives the namespace by itself; code that
+    # makes the element must name it (createElementNS).
+    SVG_NAMESPACE = "http://www.w3.org/2000/svg"
+
     # One step of a DOM update, as the Differ computes it and the Patcher
     # applies it. A Data: every member is one method, which the type
     # inference and the AOT compiler read as a typed slot, and two patches
@@ -128,6 +133,12 @@ module Funicular
       normalized.start_with?('javascript:') || normalized.start_with?('vbscript:')
     end
 
+    # A prop that tells Funicular how to bind the element and is not an
+    # HTML attribute. stop_propagation: see Component#bind_events.
+    def self.behavior_prop?(name)
+      name.to_s == "stop_propagation"
+    end
+
     def self.blocked_attribute?(name, value)
       normalized_name = name.to_s.downcase
       event_attribute?(normalized_name) ||
@@ -146,9 +157,14 @@ module Funicular
     class Element < VNode
       attr_reader :tag, :props, :children
 
-      def initialize(tag, props = {}, children = [])
+      # nil for an HTML element, :svg for an element of SVG. The svg and
+      # svg_tag helpers set it; the Renderer and the Patcher read it.
+      attr_reader :namespace
+
+      def initialize(tag, props = {}, children = [], namespace = nil)
         super(:element)
         @tag = tag.to_s
+        @namespace = namespace
         unless VDOM.valid_tag_name?(@tag)
           raise ArgumentError, "Invalid VDOM tag name: #{@tag.inspect}"
         end
@@ -164,14 +180,33 @@ module Funicular
           end
         end
         @children = normalize_children(children || [])
+        check_svg_children if namespace == :svg && @tag != "foreignObject"
       end
 
       def ==(other)
         return false unless other.is_a?(Element)
-        @tag == other.tag && @props == other.props && @children == other.children
+        @tag == other.tag && @namespace == other.namespace &&
+          @props == other.props && @children == other.children
       end
 
       private
+
+      # An HTML element directly in an SVG element is never drawn. The
+      # usual cause is a tag helper in the block of svg: tag(:rect) in
+      # place of s.rect. Only a foreignObject takes HTML children.
+      def check_svg_children
+        i = 0
+        while i < @children.length
+          child = @children[i]
+          i += 1
+          if child.is_a?(Element) && child.namespace.nil?
+            raise ArgumentError,
+              "<#{child.tag}> in <#{@tag}> is an HTML element, and a browser does not draw it. " \
+              "Make it from the builder of the svg block (s.#{child.tag}), " \
+              "or put HTML in s.foreignObject."
+          end
+        end
+      end
 
       def normalize_children(children)
         result = [] #: Array[child_t]
@@ -262,7 +297,11 @@ module Funicular
       end
 
       def render_element(element, parent)
-        dom_node = @doc.createElement(element.tag)
+        dom_node = if element.namespace == :svg
+          @doc.createElementNS(SVG_NAMESPACE, element.tag)
+        else
+          @doc.createElement(element.tag)
+        end
 
         # while loops, not each: a block inside a block keeps the method
         # off the AOT compiler, and the children loop nests one
@@ -278,6 +317,8 @@ module Funicular
           if VDOM.event_attribute?(normalized_key)
             # Event handlers are handled by Funicular::Component and should not be set as attributes.
             # warn "Funicular: Attempted to set event handler '#{key_str}' as an attribute. This will be ignored."
+          elsif VDOM.behavior_prop?(key_str)
+            # Read by Funicular::Component#bind_events; not an attribute.
           elsif VDOM.blocked_attribute?(normalized_key, value)
             # Prevent active HTML content and unsafe URL schemes.
             puts "[WARN] Funicular: Blocked potentially malicious value for attribute '#{key_str}'."

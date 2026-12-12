@@ -99,6 +99,14 @@ class ModelCallbackTest < Picotest::Test
     assert_equal([["GET", "/posts?page=2&q=hello+world", nil]], $http_calls)
   end
 
+  # The Rails parameter names: ids[]=1&ids[]=2 and f[status]=done, with
+  # the brackets percent-encoded. A nil value is not written.
+  def test_all_writes_array_and_hash_params_as_rails_reads_them
+    $http_response = ok_response([])
+    CallbackPost.all(ids: [1, 2], f: { status: "done" }, none: nil) { |r, e| }
+    assert_equal([["GET", "/posts?ids%5B%5D=1&ids%5B%5D=2&f%5Bstatus%5D=done", nil]], $http_calls)
+  end
+
   def test_all_without_params_has_no_query_string
     $http_response = ok_response([])
     CallbackPost.all { |r, e| }
@@ -236,5 +244,26 @@ class ModelCallbackTest < Picotest::Test
     end
     assert_nil(result)
     assert_equal("denied", error)
+  end
+
+  # ---- an error response with no message in its body ----
+
+  # The error of the block is never nil on a failure: a block that reads
+  # only the error would take the failure as a success.
+  def test_a_failure_with_no_message_yields_the_status
+    html = Funicular::HTTP::Response.new(500, "<html>We're sorry</html>")
+    empty = Funicular::HTTP::Response.new(404, nil)
+    yielded = [] #: Array[untyped]
+
+    $http_response = html
+    CallbackPost.all { |r, e| yielded << [r, e] }
+    CallbackPost.find(1) { |r, e| yielded << [r, e] }
+    CallbackPost.create({ "title" => "t" }) { |r, e| yielded << [r, e] }
+    CallbackPost.new({ "id" => 1, "title" => "ok" }).update({ "title" => "x" }) { |r, e| yielded << [r, e] }
+    $http_response = empty
+    CallbackPost.destroy(3) { |r, e| yielded << [r, e] }
+
+    assert_equal([[nil, "HTTP 500"], [nil, "HTTP 500"], [nil, "HTTP 500"],
+                  [nil, "HTTP 500"], [nil, "HTTP 404"]], yielded)
   end
 end

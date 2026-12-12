@@ -158,16 +158,54 @@ module Funicular
       return
     end
 
+    # One task per request. HTTP.get suspends its task until the response
+    # arrives, so requests from one task leave one after another: 85
+    # schemas took 85 round trips in a row. In tasks of their own the
+    # requests are out together and the waits overlap.
     entries = models.to_a
     entries_size = entries.size
+    tasks = [] #: Array[Task]
     i = 0
     while i < entries_size
       entry = entries[i]
       # One request per method call: the response block must capture
       # ITS model and name, and a while loop's shared locals would all
       # resolve to the last pair by response time.
-      __request_schema(entry[0], entry[1], errors, settle)
+      tasks << __spawn_schema_request(entry[0], entry[1], errors, settle)
       i += 1
+    end
+
+    # As before, the caller goes on only after every request returned.
+    i = 0
+    while i < tasks.size
+      tasks[i].join
+      i += 1
+    end
+  end
+
+  # The task of one schema request. self in a task's block is not this
+  # module, so the call names it. An exception that escapes the request
+  # settles the slot as a failure: the barrier must never hang on a task
+  # that died.
+  def self.__spawn_schema_request(model_class, schema_name, errors, settle)
+    settled = false
+    settle_once = -> {
+      unless settled
+        settled = true
+        settle.call
+      end
+    }
+    Task.new(name: "schema-#{schema_name}") do
+      begin
+        Funicular.__request_schema(model_class, schema_name, errors, settle_once)
+      rescue => e
+        unless settled
+          errors << Funicular::DB::Error.new(
+            "schema #{schema_name} (#{model_class.to_s}): " \
+            "#{e.class}: #{e.message}")
+        end
+        settle_once.call
+      end
     end
   end
 
@@ -176,10 +214,10 @@ module Funicular
       if response.error?
         # Status and model always; the body's message only when the
         # server actually sent one (an empty or HTML error body has
-        # no error_message).
+        # none).
         message = "schema #{schema_name} (#{model_class.to_s}): " \
                   "HTTP #{response.status}"
-        detail = response.error_message
+        detail = response.__body_error_message
         message = "#{message}: #{detail}" if detail
         errors << Funicular::DB::Error.new(message)
       else

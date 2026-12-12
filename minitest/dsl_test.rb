@@ -36,6 +36,49 @@ class DSLTest < Minitest::Test
     assert_equal 2, vnode.children[1].children.size
   end
 
+  # The server writes the SVG as text; the HTML parser of the browser
+  # gives the namespace.
+  def test_svg_block_serializes_as_plain_markup
+    klass = Class.new(Funicular::Component) do
+      def render
+        div do
+          svg(viewBox: "0 0 10 10") do |s|
+            s.g(class: "bars") do
+              s.rect(x: 1, height: 5)
+              s.text(x: 0) { "label" }
+            end
+            s.foreignObject(width: 5) { span { "html" } }
+          end
+        end
+      end
+    end
+
+    # The root takes a data-component attribute in development: look at
+    # the <svg> in it.
+    vnode = klass.new.build_vdom.children[0]
+
+    assert_equal :svg, vnode.namespace
+    assert_equal [:svg, :svg], vnode.children.map(&:namespace)
+    assert_nil vnode.children[1].children[0].namespace
+    assert_equal(
+      '<svg viewBox="0 0 10 10"><g class="bars"><rect x="1" height="5"></rect>' \
+      '<text x="0">label</text></g>' \
+      '<foreignObject width="5"><span>html</span></foreignObject></svg>',
+      Funicular::VDOM::HTMLSerializer.serialize(vnode)
+    )
+  end
+
+  def test_tag_svg_raises
+    klass = Class.new(Funicular::Component) do
+      def render
+        tag(:svg) { "x" }
+      end
+    end
+
+    error = assert_raises(ArgumentError) { klass.new.build_vdom }
+    assert_includes error.message, "svg(props) { |s| ... }"
+  end
+
   def test_defining_reserved_tag_name_raises_at_class_definition
     assert_raises(Funicular::DSLCollisionError) do
       Class.new(Funicular::Component) do

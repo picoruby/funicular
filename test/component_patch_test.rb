@@ -1,0 +1,978 @@
+# Tests for Component#patch while the component is updating.
+#
+# A component is mounted on a small fake DOM (FAKE_DOM below) under
+# Node, so the whole path runs: build_vdom, the Differ, the Patcher,
+# bind_events and the lifecycle hooks. picoruby-wasm makes a JS::Element
+# of an instance of the global Element or Document, so the fake defines
+# both.
+#
+# The case from the field: a child loads its data in component_mounted.
+# The fetch suspends the task, and that task is the one inside the
+# parent's patch. A patch from another task (an input event) arrived
+# while the parent was updating and was dropped without a trace.
+
+class ComponentPatchTest < Picotest::Test
+  FAKE_DOM = <<~'FUNICULAR_FAKE_DOM'
+    (function () {
+      class FakeNode extends EventTarget {
+        constructor(doc) {
+          super();
+          this.ownerDocument = doc;
+          this.parentNode = null;
+          this.childNodes = [];
+        }
+        get parentElement() { return this.parentNode; }
+        _detach() {
+          const parent = this.parentNode;
+          if (!parent) return;
+          const i = parent.childNodes.indexOf(this);
+          if (i >= 0) parent.childNodes.splice(i, 1);
+          this.parentNode = null;
+        }
+        appendChild(node) {
+          node._detach();
+          node.parentNode = this;
+          this.childNodes.push(node);
+          return node;
+        }
+        insertBefore(node, ref) {
+          node._detach();
+          const i = ref ? this.childNodes.indexOf(ref) : -1;
+          node.parentNode = this;
+          if (i < 0) this.childNodes.push(node);
+          else this.childNodes.splice(i, 0, node);
+          return node;
+        }
+        removeChild(node) {
+          node._detach();
+          return node;
+        }
+        replaceChild(node, old) {
+          node._detach();
+          const i = this.childNodes.indexOf(old);
+          if (i < 0) return old;
+          this.childNodes[i] = node;
+          node.parentNode = this;
+          old.parentNode = null;
+          return old;
+        }
+        get textContent() {
+          return this.childNodes.map(function (n) {
+            return n.nodeType === 3 ? n.nodeValue : n.textContent;
+          }).join('');
+        }
+        _find(id) {
+          for (const n of this.childNodes) {
+            if (n.nodeType !== 1) continue;
+            if (n.attributes.id === id) return n;
+            const found = n._find(id);
+            if (found) return found;
+          }
+          return null;
+        }
+      }
+      class FakeText extends FakeNode {
+        constructor(doc, text) {
+          super(doc);
+          this.nodeType = 3;
+          this.nodeValue = text;
+        }
+      }
+      globalThis.Element = class Element extends FakeNode {
+        constructor(doc, tag, namespace) {
+          super(doc);
+          this.nodeType = 1;
+          this.namespaceURI = namespace || 'http://www.w3.org/1999/xhtml';
+          // As a browser does: only an HTML element has an upper case name.
+          this.tagName = namespace ? String(tag) : String(tag).toUpperCase();
+          this.attributes = {};
+        }
+        setAttribute(name, value) { this.attributes[name] = String(value); }
+        removeAttribute(name) { delete this.attributes[name]; }
+        getAttribute(name) {
+          return name in this.attributes ? this.attributes[name] : null;
+        }
+      };
+      globalThis.Document = class Document extends FakeNode {
+        constructor() {
+          super(null);
+          this.nodeType = 9;
+          this.ownerDocument = this;
+          this.body = new Element(this, 'body');
+          this.appendChild(this.body);
+        }
+        get activeElement() { return null; }
+        createElement(tag) { return new Element(this, tag); }
+        createElementNS(namespace, tag) { return new Element(this, tag, namespace); }
+        createTextNode(text) { return new FakeText(this, text); }
+        getElementById(id) { return this._find(id); }
+      };
+      globalThis.document = new Document();
+      // One click as a browser delivers it: to the target, then to every
+      // ancestor, until a listener stops the propagation. An EventTarget
+      // has no tree, so the walk is here. cancelBubble is true once
+      // stopPropagation ran.
+      globalThis.bubbleClick = function (id) {
+        let node = document.getElementById(id);
+        while (node) {
+          const event = new Event('click');
+          node.dispatchEvent(event);
+          if (event.cancelBubble) break;
+          node = node.parentNode;
+        }
+      };
+    })();
+  FUNICULAR_FAKE_DOM
+
+  def setup
+    JS.global.eval(FAKE_DOM)
+    define_components
+    $cpt_log = []
+    $cpt_renders = 0
+  end
+
+  def define_components
+    return if Object.const_defined?(:CptParent)
+
+    # Suspends in component_mounted, as a child that fetches there does.
+    Object.const_set(:CptSlowChild, Class.new(Funicular::Component))
+    CptSlowChild.class_eval do
+      def component_mounted
+        $cpt_log << :child_mounted_begin
+        JS.global.eval("new Promise((r) => setTimeout(r, 60))").await
+        $cpt_log << :child_mounted_end
+      end
+
+      def render
+        span(id: "child") { "child" }
+      end
+    end
+
+    Object.const_set(:CptParent, Class.new(Funicular::Component))
+    CptParent.class_eval do
+      def initialize_state
+        { show: false, note: "" }
+      end
+
+      def render
+        div do
+          span(id: "echo") { state[:note] }
+          component(CptSlowChild) if state[:show]
+        end
+      end
+    end
+
+    # Calls back into its parent from component_mounted, in the same task.
+    Object.const_set(:CptEagerChild, Class.new(Funicular::Component))
+    CptEagerChild.class_eval do
+      def component_mounted
+        props[:on_ready].call
+      end
+
+      def render
+        span(id: "eager") { "eager" }
+      end
+    end
+
+    Object.const_set(:CptHost, Class.new(Funicular::Component))
+    CptHost.class_eval do
+      def initialize_state
+        { show: false, ready: "no" }
+      end
+
+      def ready
+        $cpt_log << updating?
+        patch(ready: "yes")
+      end
+
+      def render
+        div do
+          span(id: "ready") { state[:ready] }
+          component(CptEagerChild, on_ready: method(:ready)) if state[:show]
+        end
+      end
+    end
+
+    # Has a suspense resource that the test resolves when it wants to.
+    Object.const_set(:CptSuspended, Class.new(Funicular::Component))
+    CptSuspended.class_eval do
+      use_suspense :data, ->(resolve, reject) { $cpt_resolve = resolve }
+
+      def initialize_state
+        { show: false }
+      end
+
+      def render
+        div do
+          render_suspense(:data, fallback: -> { span(id: "data") { "loading" } }) do
+            span(id: "data") { "loaded" }
+          end
+          component(CptSlowChild) if state[:show]
+        end
+      end
+    end
+
+    Object.const_set(:CptProbe, Class.new(Funicular::Component))
+    CptProbe.class_eval do
+      def component_mounted
+        $cpt_log << :probe_mounted
+      end
+
+      def render
+        span(id: "probe") { "probe" }
+      end
+    end
+
+    # A slow child first, then a child whose hook must wait for it.
+    Object.const_set(:CptPair, Class.new(Funicular::Component))
+    CptPair.class_eval do
+      def initialize_state
+        { show: false }
+      end
+
+      def render
+        div do
+          if state[:show]
+            component(CptSlowChild)
+            component(CptProbe)
+          end
+        end
+      end
+    end
+
+    # A child with a state of its own and a handler from its parent.
+    Object.const_set(:CptCounter, Class.new(Funicular::Component))
+    CptCounter.class_eval do
+      def initialize_state
+        { count: 0 }
+      end
+
+      def component_mounted
+        $cpt_log << :counter_mounted
+      end
+
+      def render
+        $cpt_renders += 1
+        div do
+          span(id: "count") { state[:count].to_s }
+          span(id: "label") { props[:label].to_s }
+          button(id: "inc", onclick: -> { patch(count: state[:count] + 1) }) { "+" }
+          button(id: "pick", onclick: props[:on_pick]) { "pick" }
+        end
+      end
+    end
+
+    # Gives the child a handler: a lambda (a new one in each render) or
+    # a Method (equal in each render), with or without preserve.
+    Object.const_set(:CptOwner, Class.new(Funicular::Component))
+    CptOwner.class_eval do
+      def initialize_state
+        { n: 0, label: "a" }
+      end
+
+      def pick
+        $cpt_log << "picked by method"
+      end
+
+      def render
+        # The lambda keeps the n of its render, so the log tells which
+        # render's lambda ran.
+        n = state[:n]
+        on_pick = if props[:handler] == :method
+          method(:pick)
+        else
+          -> { $cpt_log << "picked:#{n}" }
+        end
+        div do
+          span(id: "n") { state[:n].to_s }
+          if props[:preserve]
+            component(CptCounter, on_pick: on_pick, label: state[:label], preserve: true)
+          else
+            component(CptCounter, on_pick: on_pick, label: state[:label])
+          end
+        end
+      end
+    end
+
+    # Derives a value in component_updated and stores it: the patch has
+    # a condition, so the second update finds nothing to change.
+    Object.const_set(:CptMeasured, Class.new(Funicular::Component))
+    CptMeasured.class_eval do
+      def initialize_state
+        { text: "a", width: 10 }
+      end
+
+      def component_updated
+        $cpt_log << :updated
+        width = state[:text].length * 10
+        patch(width: width) unless state[:width] == width
+      end
+
+      def render
+        span(id: "width") { state[:width].to_s }
+      end
+    end
+
+    # Patches in component_updated with no condition: it never settles.
+    Object.const_set(:CptRunaway, Class.new(Funicular::Component))
+    CptRunaway.class_eval do
+      def initialize_state
+        { n: 0 }
+      end
+
+      def component_updated
+        patch(n: state[:n] + 1)
+      end
+
+      def render
+        span(id: "n") { state[:n].to_s }
+      end
+    end
+
+    # A child with an SVG element as its root.
+    Object.const_set(:CptBar, Class.new(Funicular::Component))
+    CptBar.class_eval do
+      def render
+        svg_tag(:g, id: "bar-#{props[:n]}") do |s|
+          s.rect(id: "bar-rect-#{props[:n]}", height: props[:n])
+        end
+      end
+    end
+
+    # A chart: every click adds one <rect> and one child component.
+    Object.const_set(:CptChart, Class.new(Funicular::Component))
+    CptChart.class_eval do
+      def initialize_state
+        { bars: 1, link: false }
+      end
+
+      def render
+        div(id: "chart", onclick: -> { patch(bars: state[:bars] + 1, link: true) }) do
+          svg(id: "svg", viewBox: "0 0 10 10") do |s|
+            state[:bars].times do |n|
+              s.rect(id: "rect-#{n}", x: n)
+              component(CptBar, n: n)
+            end
+            s.foreignObject(id: "foreign") do
+              span(id: "html-in-svg") { "html" }
+            end
+            # An <a> of SVG takes the place of a <text> on the first click.
+            if state[:link]
+              s.a(id: "swap", href: "/x") { "link" }
+            else
+              s.text(id: "swap") { "text" }
+            end
+          end
+          a(id: "html-a", href: "/y") { "html link" }
+        end
+      end
+    end
+  end
+
+  # A table row with a handler, and controls in it.
+  def define_row_components
+    return if Object.const_defined?(:CptRow)
+
+    Object.const_set(:CptRow, Class.new(Funicular::Component))
+    CptRow.class_eval do
+      def initialize_state
+        { stop: true }
+      end
+
+      def render
+        div(id: "row", onclick: -> { $cpt_log << :row }) do
+          button(id: "plain", onclick: -> { $cpt_log << :plain }) { "plain" }
+          button(id: "stop", onclick: -> { $cpt_log << :stop },
+                 stop_propagation: state[:stop]) { "stop" }
+          button(id: "stop-click", onclick: -> { $cpt_log << :stop_click },
+                 stop_propagation: :click) { "stop click" }
+          button(id: "stop-other", onclick: -> { $cpt_log << :stop_other },
+                 stop_propagation: [:keydown, :input]) { "stop other" }
+          link_to("/next", id: "link", onclick: ->(event) { $cpt_log << [:link, event[:type]] }) { "link" }
+          link_to("/next", id: "open-link", stop_propagation: false) { "open link" }
+          button_to("/rows/1", id: "button-to", onclick: -> { $cpt_log << :button_to }) { "button" }
+          button(id: "toggle", onclick: -> { patch(stop: false) }, stop_propagation: true) { "toggle" }
+        end
+      end
+
+      # No router and no HTTP in this test: record the call.
+      def handle_link_click(path)
+        $cpt_log << [:navigate, path]
+      end
+
+      def handle_link_with_method(path, method)
+        $cpt_log << [:request, method, path]
+      end
+    end
+
+    # The inner handler unmounts the component; the outer one reads state.
+    Object.const_set(:CptLeaving, Class.new(Funicular::Component))
+    CptLeaving.class_eval do
+      def initialize_state
+        { rows: [1] }
+      end
+
+      def render
+        div(id: "outer", onclick: -> { $cpt_log << [:outer, state[:rows].length] }) do
+          button(id: "leave", onclick: -> { $cpt_log << :leave; unmount }) { "leave" }
+        end
+      end
+    end
+  end
+
+  def bubble_click(id)
+    JS.global.eval("bubbleClick('#{id}')")
+    wait(20)
+  end
+
+  SVG_NAMESPACE = "http://www.w3.org/2000/svg"
+  HTML_NAMESPACE = "http://www.w3.org/1999/xhtml"
+
+  def namespace_of(id)
+    JS.global.eval("document.getElementById('#{id}').namespaceURI").to_s
+  end
+
+  def tag_name_of(id)
+    JS.global.eval("document.getElementById('#{id}').tagName").to_s
+  end
+
+  def mount(component_class, props = {})
+    component = component_class.new(props)
+    component.mount(JS.global.eval("document.body"))
+    component
+  end
+
+  # The handler runs as a task of its own: give it time to end.
+  def click(id)
+    JS.global.eval("document.getElementById('#{id}').dispatchEvent(new Event('click'))")
+    wait(20)
+  end
+
+  # In steps of 10 ms: the Node runner ends a run in which no task ran
+  # for about 100 ms.
+  def wait(ms)
+    (ms / 10).times do
+      JS.global.eval("new Promise((r) => setTimeout(r, 10))").await
+    end
+  end
+
+  def text_of(id)
+    JS.global.eval("document.getElementById('#{id}').textContent").to_s
+  end
+
+  # The elements with this id: 2 tells that a node was inserted twice.
+  def count_of(id)
+    JS.global.eval(<<~JS).to_i
+      (function count(node) {
+        let n = 0;
+        for (const c of node.childNodes) {
+          if (c.nodeType !== 1) continue;
+          if (c.attributes.id === '#{id}') n += 1;
+          n += count(c);
+        }
+        return n;
+      })(document)
+    JS
+  end
+
+  def updating(component)
+    component.updating? ? true : false
+  end
+
+  # ---- a patch from another task ----
+
+  def test_patch_from_another_task_renders_while_a_child_hook_is_suspended
+    parent = mount(CptParent)
+    Task.new(name: "cpt-owner") { parent.patch(show: true) }
+    wait(20)
+    # The owner task is inside patch, suspended in the child's hook. The
+    # render is done, so the component is not updating.
+    assert_equal([:child_mounted_begin], $cpt_log)
+    assert_equal(false, updating(parent))
+
+    parent.patch(note: "hello")
+    # It does not wait for the hook: the DOM follows at once.
+    assert_equal("hello", parent.state[:note])
+    assert_equal("hello", text_of("echo"))
+
+    wait(120)
+    assert_equal([:child_mounted_begin, :child_mounted_end], $cpt_log)
+    assert_equal(false, updating(parent))
+    assert_equal("hello", text_of("echo"))
+    assert_equal(1, count_of("child"))
+  end
+
+  def test_suspense_resolved_during_a_suspended_child_hook_renders_once
+    parent = mount(CptSuspended)
+    assert_equal("loading", text_of("data"))
+    Task.new(name: "cpt-owner") { parent.patch(show: true) }
+    wait(20)
+    assert_equal([:child_mounted_begin], $cpt_log)
+
+    # The resolve renders against the vdom of the DOM as it is now. A
+    # vdom from before the child would insert the child a second time.
+    $cpt_resolve.call("data")
+    assert_equal("loaded", text_of("data"))
+    assert_equal(1, count_of("child"))
+
+    wait(120)
+    assert_equal([:child_mounted_begin, :child_mounted_end], $cpt_log)
+    assert_equal(1, count_of("child"))
+  end
+
+  def test_child_removed_during_a_suspended_hook_gets_no_mounted_hook
+    pair = mount(CptPair)
+    Task.new(name: "cpt-owner") { pair.patch(show: true) }
+    wait(20)
+    assert_equal([:child_mounted_begin], $cpt_log)
+    assert_equal(1, count_of("probe"))
+
+    # Another task takes both children away before the probe's turn.
+    pair.patch(show: false)
+    assert_equal(0, count_of("probe"))
+
+    wait(120)
+    assert_equal([:child_mounted_begin, :child_mounted_end], $cpt_log)
+    assert_equal(0, count_of("probe"))
+    assert_equal(false, updating(pair))
+  end
+
+  def test_several_patches_during_one_update_all_reach_the_dom
+    parent = mount(CptParent)
+    Task.new(name: "cpt-owner") { parent.patch(show: true) }
+    wait(20)
+    parent.patch(note: "h")
+    parent.patch(note: "he")
+    parent.patch(note: "hel")
+    assert_equal("hel", parent.state[:note])
+    wait(120)
+    assert_equal("hel", text_of("echo"))
+  end
+
+  # ---- the children of a patched component ----
+
+  def test_child_with_a_lambda_prop_keeps_its_state
+    owner = mount(CptOwner)
+    click("inc")
+    assert_equal("1", text_of("count"))
+
+    # The lambda is a new object in each render. That alone does not
+    # make a new child.
+    owner.patch(n: 1)
+    assert_equal("1", text_of("n"))
+    assert_equal("1", text_of("count"))
+    assert_equal([:counter_mounted], $cpt_log)
+
+    # The child calls the lambda of the last render.
+    click("pick")
+    assert_equal([:counter_mounted, "picked:1"], $cpt_log)
+  end
+
+  def test_preserved_child_calls_the_lambda_of_the_last_render
+    owner = mount(CptOwner, preserve: true)
+    click("inc")
+    owner.patch(n: 1)
+    assert_equal("1", text_of("count"))
+    click("pick")
+    assert_equal([:counter_mounted, "picked:1"], $cpt_log)
+  end
+
+  def test_child_with_a_method_prop_is_not_rendered_again
+    owner = mount(CptOwner, handler: :method)
+    assert_equal(1, $cpt_renders)
+    owner.patch(n: 1)
+    # method(:pick) is equal in each render: nothing changed for the child.
+    assert_equal(1, $cpt_renders)
+    click("pick")
+    assert_equal([:counter_mounted, "picked by method"], $cpt_log)
+  end
+
+  def test_child_without_preserve_is_replaced_when_a_data_prop_changes
+    owner = mount(CptOwner)
+    click("inc")
+    assert_equal("1", text_of("count"))
+    owner.patch(label: "b")
+    assert_equal("b", text_of("label"))
+    # A new instance: its state starts again.
+    assert_equal("0", text_of("count"))
+    assert_equal([:counter_mounted, :counter_mounted], $cpt_log)
+  end
+
+  def test_preserved_child_keeps_its_state_when_a_data_prop_changes
+    owner = mount(CptOwner, preserve: true)
+    click("inc")
+    owner.patch(label: "b")
+    assert_equal("b", text_of("label"))
+    assert_equal("1", text_of("count"))
+    assert_equal([:counter_mounted], $cpt_log)
+  end
+
+  # ---- a patch from the same task, inside the update ----
+
+  # ---- a control in an element that has a handler ----
+
+  def test_click_reaches_the_ancestor_without_stop_propagation
+    define_row_components
+    mount(CptRow)
+    bubble_click("plain")
+    assert_equal([:plain, :row], $cpt_log.sort_by { |e| e.to_s })
+  end
+
+  def test_stop_propagation_keeps_the_click_from_the_ancestor
+    define_row_components
+    mount(CptRow)
+    bubble_click("stop")
+    assert_equal([:stop], $cpt_log)
+    # The prop is not an HTML attribute.
+    assert_equal("", JS.global.eval("String(document.getElementById('stop').getAttribute('stop_propagation') || '')").to_s)
+  end
+
+  def test_stop_propagation_takes_event_names
+    define_row_components
+    mount(CptRow)
+    bubble_click("stop-click")
+    assert_equal([:stop_click], $cpt_log)
+
+    $cpt_log = []
+    bubble_click("stop-other")
+    assert_equal([:row, :stop_other], $cpt_log.sort_by { |e| e.to_s })
+  end
+
+  def test_stop_propagation_follows_the_last_render
+    define_row_components
+    component = mount(CptRow)
+    bubble_click("toggle")
+    # Wait for the end of the render. A render takes off every handler and
+    # binds them again, and other tasks run in between: a click that
+    # arrives in that time finds no handler.
+    20.times do
+      break if component.state[:stop] == false && !component.updating?
+      wait(10)
+    end
+    wait(30)
+    assert_equal([], $cpt_log)
+    bubble_click("stop")
+    assert_equal([:row, :stop], $cpt_log.sort_by { |e| e.to_s })
+  end
+
+  def test_link_to_stops_the_click_and_calls_its_onclick_first
+    define_row_components
+    mount(CptRow)
+    bubble_click("link")
+    assert_equal([[:link, "click"], [:navigate, "/next"]], $cpt_log)
+  end
+
+  def test_link_to_lets_the_click_through_on_request
+    define_row_components
+    mount(CptRow)
+    bubble_click("open-link")
+    assert_equal([[:navigate, "/next"], :row], $cpt_log.sort_by { |e| e.to_s })
+  end
+
+  def test_button_to_stops_the_click_and_calls_its_onclick_first
+    define_row_components
+    mount(CptRow)
+    bubble_click("button-to")
+    assert_equal([:button_to, [:request, :post, "/rows/1"]], $cpt_log)
+  end
+
+  # Both events are in their queues when the first handler unmounts the
+  # component. Whatever the order of the two tasks, a handler never runs
+  # on the component after the unmount.
+  def test_handler_of_an_unmounted_component_does_not_run
+    define_row_components
+    component = mount(CptLeaving)
+    bubble_click("leave")
+    assert_equal(false, component.instance_variable_get(:@mounted) ? true : false)
+    after_leave = $cpt_log.drop_while { |e| e != :leave }
+    assert_equal([:leave], after_leave)
+  end
+
+  # ---- SVG ----
+
+  def test_mount_makes_svg_elements_in_the_svg_namespace
+    mount(CptChart)
+    assert_equal(HTML_NAMESPACE, namespace_of("chart"))
+    assert_equal(SVG_NAMESPACE, namespace_of("svg"))
+    assert_equal(SVG_NAMESPACE, namespace_of("rect-0"))
+    assert_equal(SVG_NAMESPACE, namespace_of("foreign"))
+    assert_equal(SVG_NAMESPACE, namespace_of("swap"))
+    assert_equal("0 0 10 10", JS.global.eval("document.getElementById('svg').getAttribute('viewBox')").to_s)
+    # The root of a child component and the element in it.
+    assert_equal(SVG_NAMESPACE, namespace_of("bar-0"))
+    assert_equal(SVG_NAMESPACE, namespace_of("bar-rect-0"))
+    # HTML in a foreignObject, and the same tag name outside the svg.
+    assert_equal(HTML_NAMESPACE, namespace_of("html-in-svg"))
+    assert_equal(HTML_NAMESPACE, namespace_of("html-a"))
+  end
+
+  def test_update_makes_new_svg_elements_in_the_svg_namespace
+    mount(CptChart)
+    click("chart")
+    assert_equal(1, count_of("rect-1"))
+    assert_equal(SVG_NAMESPACE, namespace_of("rect-1"))
+    assert_equal(SVG_NAMESPACE, namespace_of("bar-1"))
+    assert_equal(SVG_NAMESPACE, namespace_of("bar-rect-1"))
+    # A replaced element: <text> became the <a> of SVG.
+    assert_equal("a", tag_name_of("swap"))
+    assert_equal(SVG_NAMESPACE, namespace_of("swap"))
+    assert_equal(HTML_NAMESPACE, namespace_of("html-in-svg"))
+    assert_equal(HTML_NAMESPACE, namespace_of("html-a"))
+  end
+
+  def test_patch_from_a_child_hook_in_the_same_task_is_applied
+    host = mount(CptHost)
+    host.patch(show: true)
+    # The hook runs after the render: the component is not updating.
+    assert_equal([false], $cpt_log)
+    assert_equal("yes", host.state[:ready])
+    assert_equal("yes", text_of("ready"))
+    assert_equal(false, updating(host))
+  end
+
+  def test_conditional_patch_in_component_updated_settles
+    measured = mount(CptMeasured)
+    measured.patch(text: "abcd")
+    assert_equal(40, measured.state[:width])
+    assert_equal("40", text_of("width"))
+    # One update for the text, one for the width, and no third.
+    assert_equal([:updated, :updated], $cpt_log)
+    assert_equal(false, updating(measured))
+  end
+
+  def test_unconditional_patch_in_component_updated_raises
+    runaway = mount(CptRunaway)
+    message = nil
+    begin
+      runaway.patch(n: 1)
+    rescue Funicular::UpdateLoopError => e
+      message = e.message
+    end
+    assert_equal(true, !message.nil?)
+    # The message names the component and the keys of the last patch.
+    assert_equal(true, message.to_s.include?("CptRunaway"))
+    assert_equal(true, message.to_s.include?("n"))
+    # The component is left usable.
+    assert_equal(false, updating(runaway))
+  end
+
+  # ---- component_updated takes the props and the state of before ----
+
+  def define_previous_components
+    return if Object.const_defined?(:CptPrevBoth)
+
+    Object.const_set(:CptPrevBoth, Class.new(Funicular::Component))
+    CptPrevBoth.class_eval do
+      def initialize_state
+        { n: 0 }
+      end
+
+      def component_updated(prev_props, prev_state)
+        $cpt_log << [prev_props[:tab], props[:tab], prev_state[:n], state[:n]]
+      end
+
+      def render
+        span(id: "n") { "#{props[:tab]}#{state[:n]}" }
+      end
+    end
+
+    Object.const_set(:CptPrevProps, Class.new(Funicular::Component))
+    CptPrevProps.class_eval do
+      def component_updated(prev_props)
+        $cpt_log << [prev_props[:tab], props[:tab]]
+      end
+
+      def render
+        span(id: "tab") { props[:tab].to_s }
+      end
+    end
+
+    # Its child stays (preserve: true) and renders with the new props.
+    Object.const_set(:CptPrevParent, Class.new(Funicular::Component))
+    CptPrevParent.class_eval do
+      def initialize_state
+        { tab: "a" }
+      end
+
+      def render
+        div do
+          component(CptPrevProps, tab: state[:tab], preserve: true)
+        end
+      end
+    end
+  end
+
+  def test_component_updated_gets_the_state_of_the_render_before
+    define_previous_components
+    both = mount(CptPrevBoth, tab: "a")
+    both.patch(n: 1)
+    both.patch(n: 5)
+
+    assert_equal([["a", "a", 0, 1], ["a", "a", 1, 5]], $cpt_log)
+  end
+
+  def test_component_updated_with_one_parameter_gets_the_props
+    define_previous_components
+    one = mount(CptPrevProps, tab: "a")
+    one.props = { tab: "b" }
+    one.patch({})
+
+    assert_equal([["a", "b"]], $cpt_log)
+  end
+
+  def test_component_updated_of_a_kept_child_gets_its_props_of_before
+    define_previous_components
+    parent = mount(CptPrevParent)
+    parent.patch(tab: "b")
+    parent.patch(tab: "c")
+
+    assert_equal("c", text_of("tab"))
+    assert_equal([["a", "b"], ["b", "c"]], $cpt_log)
+  end
+
+  # ---- a navigation that changes only the query ----
+
+  def define_query_components
+    return if Object.const_defined?(:CptQueryPage)
+
+    # A page that shows a prop from the query and keeps a count in its
+    # state. $cpt_pages has every instance that was made.
+    Object.const_set(:CptQueryPage, Class.new(Funicular::Component))
+    CptQueryPage.class_eval do
+      def initialize_state
+        $cpt_pages << self
+        { count: 0 }
+      end
+
+      def component_updated
+        $cpt_log << [:updated, props[:open]]
+      end
+
+      def component_unmounted
+        $cpt_log << :unmounted
+      end
+
+      def render
+        div do
+          span(id: "open") { props[:open].to_s }
+          span(id: "id") { props[:id].to_s }
+          span(id: "count") { state[:count].to_s }
+        end
+      end
+    end
+
+    Object.const_set(:CptShell, Class.new(Funicular::Component))
+    CptShell.class_eval do
+      def render
+        div do
+          h1(id: "shell") { "shell" }
+          outlet
+        end
+      end
+    end
+
+    # A layout whose render is the outlet alone: the page is the root of
+    # the render, not one of a list of children.
+    Object.const_set(:CptBareShell, Class.new(Funicular::Component))
+    CptBareShell.class_eval do
+      def render
+        outlet
+      end
+    end
+  end
+
+  # A router on the fake DOM. location and history are what the router
+  # reads and writes in navigate.
+  def query_router
+    define_query_components
+    $cpt_pages = []
+    JS.global.eval(<<~JS)
+      globalThis.location = { pathname: '/', search: '' };
+      globalThis.history = {
+        pushState: function (state, title, url) {
+          const cut = url.indexOf('?');
+          globalThis.location = {
+            pathname: cut < 0 ? url : url.slice(0, cut),
+            search: cut < 0 ? '' : url.slice(cut)
+          };
+        }
+      };
+    JS
+    Funicular::Router.new(JS.global.eval("document.body"))
+  end
+
+  def check_query_navigation(router)
+    router.navigate("/drawings?open=1")
+    wait(20)
+    page = $cpt_pages[0]
+    assert_equal("1", text_of("open"))
+    page.patch(count: 5)
+    assert_equal("5", text_of("count"))
+    $cpt_log.clear
+
+    # Only the query changes: the same page, with its state.
+    router.navigate("/drawings?open=2")
+    wait(20)
+    assert_equal(1, $cpt_pages.size)
+    assert_equal("2", text_of("open"))
+    assert_equal("5", text_of("count"))
+    assert_equal("2", page.props[:open])
+    assert_equal([[:updated, "2"]], $cpt_log)
+    assert(page.equal?(router.current_component))
+
+    # The query goes away.
+    router.navigate("/drawings")
+    wait(20)
+    assert_equal(1, $cpt_pages.size)
+    assert_equal("", text_of("open"))
+    assert_equal("5", text_of("count"))
+
+    # Another path, the same component class: a new page.
+    $cpt_log.clear
+    router.navigate("/drawings/7?open=3")
+    wait(20)
+    assert_equal(2, $cpt_pages.size)
+    assert_equal("3", text_of("open"))
+    assert_equal("7", text_of("id"))
+    assert_equal("0", text_of("count"))
+    assert_equal([:unmounted], $cpt_log)
+    assert_equal(1, count_of("count"))
+  end
+
+  def test_query_only_navigation_keeps_a_page_without_a_layout
+    router = query_router
+    router.get("/drawings", to: CptQueryPage)
+    router.get("/drawings/:id", to: CptQueryPage)
+    check_query_navigation(router)
+  end
+
+  def test_query_only_navigation_keeps_a_page_under_a_layout
+    router = query_router
+    router.layout(CptShell) do
+      router.get("/drawings", to: CptQueryPage)
+      router.get("/drawings/:id", to: CptQueryPage)
+    end
+    check_query_navigation(router)
+    assert_equal("shell", text_of("shell"))
+  end
+
+  def test_query_only_navigation_keeps_a_page_that_is_the_root_of_a_layout
+    router = query_router
+    router.layout(CptBareShell) do
+      router.get("/drawings", to: CptQueryPage)
+      router.get("/drawings/:id", to: CptQueryPage)
+    end
+    check_query_navigation(router)
+  end
+
+  def test_query_only_navigation_reaches_a_page_under_two_layouts
+    router = query_router
+    router.layout(CptShell) do
+      router.layout(CptBareShell) do
+        router.get("/drawings", to: CptQueryPage)
+        router.get("/drawings/:id", to: CptQueryPage)
+      end
+    end
+    check_query_navigation(router)
+  end
+end

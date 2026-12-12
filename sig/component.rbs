@@ -1,4 +1,7 @@
 module Funicular
+  class UpdateLoopError < StandardError
+  end
+
   class Component
     class StateAccessor
       @state: Hash[Symbol, untyped]
@@ -42,6 +45,17 @@ module Funicular
     @suspense_pending_timers: Array[Integer]
     @suspense_states: Hash[Symbol, Symbol]
     @state: Hash[Symbol, untyped]
+    # the state of the patches that arrived during an update, until the
+    # task that owns the update renders them
+    @pending_patch: Hash[Symbol, untyped]?
+    # the props and the state of the last render, and of the one before
+    @rendered_props: Hash[Symbol, untyped]?
+    @rendered_state: Hash[Symbol, untyped]?
+    @previous_props: Hash[Symbol, untyped]?
+    @previous_state: Hash[Symbol, untyped]?
+    # the tasks that run the hooks after a render of this component
+    @update_hook_tasks: Array[Task]
+    MAX_UPDATE_ROUNDS: Integer
     # validate_dsl_conflicts! runs once per class
     self.@dsl_validated: bool
     attr_reader refs: Hash[Symbol, JS::Object]
@@ -94,6 +108,9 @@ module Funicular
     def __view__: () -> ViewContext
     def routes: () -> untyped
     def component: (singleton(Component) component_class, ?Hash[Symbol, untyped] props) ?{ () -> untyped } -> VDOM::Component
+    def svg: (?Hash[Symbol, untyped] props) ?{ (SvgBuilder) -> untyped } -> VDOM::Element
+    def svg_tag: (Symbol | String name, ?Hash[Symbol, untyped] props) ?{ (SvgBuilder) -> untyped } -> VDOM::Element
+    def text_node: (untyped value) -> VDOM::Text
     def outlet: () -> VDOM::Component?
     def form_for: (Symbol model_key, ?Hash[Symbol, untyped] options) { (FormBuilder) -> void } -> VDOM::Element
     def link_to: (String path, **untyped options) ?{ -> untyped } -> VDOM::Element
@@ -107,7 +124,8 @@ module Funicular
     def component_will_mount: () -> void
     def component_mounted: () -> void
     def component_will_update: () -> void
-    def component_updated: () -> void
+    def component_updated: (?Hash[Symbol, untyped] prev_props, ?Hash[Symbol, untyped] prev_state) -> void
+    def call_component_updated: () -> void
     def component_will_unmount: () -> void
     def component_unmounted: () -> void
     def component_raised: (Exception e) -> void
@@ -120,6 +138,13 @@ module Funicular
     private def handle_link_response: (HTTP::Response response, String path, Symbol method) -> void
     private def normalize_state_value: (untyped value) -> untyped
     private def re_render: () -> void
+    private def render_update: () -> void
+    private def notify_mounted_children: () -> void
+    private def stops_propagation?: (untyped setting, String event_name) -> bool
+    private def call_event_handler: (untyped handler, untyped event) -> untyped
+    private def child_component?: (Component component) -> bool
+    private def update_hooks_running_in?: (Task task) -> bool
+    private def run_update_hooks: (Task task) -> void
     private def normalize_vnode: (untyped value) -> (VDOM::Element | VDOM::Text | VDOM::Component | nil)
     private def add_data_component_attribute: (VDOM::VNode vnode) -> void
     def cleanup_events: () -> void

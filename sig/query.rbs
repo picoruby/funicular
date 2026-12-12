@@ -1,0 +1,12 @@
+module Funicular
+  module Query
+    def self.parse: (String? search) -> Hash[Symbol, untyped]
+    def self.build: (Hash[untyped, untyped] params) -> String
+    def self.append: (String path, Hash[untyped, untyped]? params) -> String
+
+    private def self.collect: (Array[String] pairs, String key, untyped value) -> void
+    private def self.store: (Hash[Symbol, untyped] container, String key, String value) -> void
+    private def self.bracket_parts: (String inner) -> Array[String]
+    private def self.assign: (Hash[Symbol, untyped] container, Symbol name, Array[String] parts, String value) -> void
+  end
+end

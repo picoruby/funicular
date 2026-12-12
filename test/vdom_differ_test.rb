@@ -369,4 +369,15 @@ class VDOMDifferTest < Picotest::Test
     patches = @differ.diff(old_node, new_node)
     assert_equal([patch.replace(new_node, old_node)], patches)
   end
+
+  # A component that is the root of its parent's render is not in a list
+  # of children, where the keys are matched. Another key is another child
+  # there too, even with preserve (outlet makes a page this way).
+  def test_diff_component_with_another_key_is_replaced_even_with_preserve
+    old_node = Funicular::VDOM::Component.new(String, {preserve: true, key: 'page:/a'})
+    old_node.instance = Object.new
+    new_node = Funicular::VDOM::Component.new(String, {preserve: true, key: 'page:/b'})
+    patches = @differ.diff(old_node, new_node)
+    assert_equal([patch.replace(new_node, old_node)], patches)
+  end
 end

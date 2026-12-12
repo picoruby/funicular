@@ -92,6 +92,145 @@ class RouterTest < Picotest::Test
     assert_equal('/users/42/posts/123', helper.user_post_path(42, 123))
   end
 
+  # A Hash after the path values becomes the query.
+  def test_url_helper_with_a_query
+    @router.get('/drawings', to: MyComponent, as: "drawings")
+    @router.get('/drawings/:id', to: MyComponent, as: "drawing")
+    helpers = @router.route_helpers
+    assert_equal('/drawings?open=2', helpers.drawings_path(open: 2))
+    assert_equal('/drawings?ids%5B%5D=1&ids%5B%5D=2', helpers.drawings_path(ids: [1, 2]))
+    assert_equal('/drawings', helpers.drawings_path({}))
+    assert_equal('/drawings/7?tab=bom', helpers.drawing_path(7, tab: "bom"))
+    assert_equal('/drawings/7', helpers.drawing_path(7))
+  end
+
+  # The entry of server-side rendering: a query joins the params.
+  def test_match_with_a_query
+    @router.get('/drawings/:id', to: MyComponent)
+    component_class, params = @router.match('/drawings/5?tab=bom&ids[]=1')
+    assert_equal(MyComponent, component_class)
+    assert_equal({ id: '5', tab: 'bom', ids: ['1'] }, params)
+
+    component_class, params = @router.match('/drawings/5')
+    assert_equal({ id: '5' }, params)
+  end
+
+  # ---- navigation with a query ----
+
+  # A page that records what the router does with it.
+  class FakePage
+    attr_accessor :runtime, :props, :mounted
+    attr_reader :patched
+
+    def self.made
+      @made ||= []
+    end
+
+    def initialize(props = {})
+      @props = props
+      @mounted = false
+      @patched = []
+      FakePage.made << self
+    end
+
+    def mount(_container)
+      @mounted = true
+    end
+
+    def unmount
+      @mounted = false
+    end
+
+    def patch(new_state)
+      @patched << new_state
+    end
+
+    def navigation_guard
+      nil
+    end
+  end
+
+  # location and history as the router reads and writes them.
+  def fake_location
+    FakePage.made.clear
+    JS.global.eval(<<~JS)
+      globalThis.location = { pathname: '/', search: '' };
+      globalThis.history = {
+        pushState: function (state, title, url) {
+          const cut = url.indexOf('?');
+          globalThis.location = {
+            pathname: cut < 0 ? url : url.slice(0, cut),
+            search: cut < 0 ? '' : url.slice(cut)
+          };
+        }
+      };
+    JS
+  end
+
+  def test_query_reaches_the_page_as_props
+    fake_location
+    @router.get('/drawings', to: FakePage)
+    @router.navigate('/drawings?open=1&ids[]=1&ids[]=2')
+
+    assert_equal(1, FakePage.made.size)
+    assert_equal({ open: '1', ids: ['1', '2'] }, FakePage.made[0].props)
+    assert_equal('/drawings', @router.current_path)
+    assert_equal('?open=1&ids[]=1&ids[]=2', @router.current_search)
+    assert_equal('/drawings?open=1&ids[]=1&ids[]=2', @router.current_location)
+  end
+
+  def test_navigation_that_changes_only_the_query_keeps_the_page
+    fake_location
+    @router.get('/drawings', to: FakePage)
+    @router.navigate('/drawings?open=1')
+    page = FakePage.made[0]
+
+    @router.navigate('/drawings?open=2')
+    assert_equal(1, FakePage.made.size)
+    assert_equal(true, page.mounted)
+    assert_equal({ open: '2' }, page.props)
+    # One render round, with no change of state.
+    assert_equal([{}], page.patched)
+    assert_equal('?open=2', @router.current_search)
+
+    # The query goes away: the page stays, with no query in its props.
+    @router.navigate('/drawings')
+    assert_equal(1, FakePage.made.size)
+    assert_equal({}, page.props)
+    assert_equal([{}, {}], page.patched)
+    assert_equal('', @router.current_search)
+  end
+
+  def test_navigation_to_the_same_location_does_nothing
+    fake_location
+    @router.get('/drawings', to: FakePage)
+    @router.navigate('/drawings?open=1')
+    @router.navigate('/drawings?open=1')
+
+    assert_equal(1, FakePage.made.size)
+    assert_equal([], FakePage.made[0].patched)
+  end
+
+  def test_navigation_to_another_path_makes_a_new_page
+    fake_location
+    @router.get('/drawings/:id', to: FakePage)
+    @router.navigate('/drawings/1?tab=bom')
+    @router.navigate('/drawings/2?tab=bom')
+
+    assert_equal(2, FakePage.made.size)
+    assert_equal(false, FakePage.made[0].mounted)
+    assert_equal({ id: '2', tab: 'bom' }, FakePage.made[1].props)
+    assert_equal([], FakePage.made[1].patched)
+  end
+
+  def test_path_value_wins_over_a_query_value_of_the_same_name
+    fake_location
+    @router.get('/drawings/:id', to: FakePage)
+    @router.navigate('/drawings/5?id=9&tab=bom')
+
+    assert_equal({ id: '5', tab: 'bom' }, FakePage.made[0].props)
+  end
+
   # Test find_route with exact match
   def test_find_route_exact_match
     @router.get('/posts', to: MyComponent)
@@ -171,7 +310,8 @@ class RouterTest < Picotest::Test
   # test flip the mid-render flag that Component#patch would set.
   class FakeLayoutRoot
     attr_accessor :runtime, :mounted, :updating
-    attr_reader :patched, :unmounted
+    # vdom: Router#current_component looks for the page in it (nil here).
+    attr_reader :patched, :unmounted, :vdom
 
     def initialize
       @mounted = false
@@ -237,5 +377,28 @@ class RouterTest < Picotest::Test
     assert(!new_root.equal?(root))
     assert_equal(true, new_root.mounted)
     assert_equal('/b', @router.current_path)
+  end
+
+  # Under layouts the root renders with the new location, and outlet
+  # keeps the page (the key of the page is its path).
+  def test_query_change_under_a_layout_patches_the_root_with_the_location
+    fake_location
+    @router.layout(FakeLayoutRoot) do
+      @router.get('/a', to: MyComponent)
+    end
+
+    @router.navigate('/a?x=1')
+    root = @router.instance_variable_get(:@layout_root)
+    assert_equal(true, root.mounted)
+    assert_equal([MyComponent, { x: '1' }], @router.current_route)
+
+    @router.navigate('/a?x=2')
+    assert(root.equal?(@router.instance_variable_get(:@layout_root)))
+    assert_equal([{ __route__: '/a?x=2' }], root.patched)
+    assert_equal([MyComponent, { x: '2' }], @router.current_route)
+    assert_equal('/a?x=2', @router.current_location)
+
+    @router.navigate('/a?x=2')
+    assert_equal(1, root.patched.size)
   end
 end

@@ -8,9 +8,14 @@ module Funicular
   # Usage (typically from a Rails controller / view helper):
   #
   #   result = Funicular::SSR.render(
-  #     path: request.path,
+  #     path: request.fullpath,
   #     state: { channels: Channel.all.as_json }
   #   )
+  #
+  # request.fullpath has the query string. The page gets the query in its
+  # props, as it does in the browser; with request.path the server renders
+  # the page with no query, and the browser renders it again when the two
+  # results differ.
   #   # result[:html]  -> HTML string for the #app container
   #   # result[:state] -> data to embed as window.__FUNICULAR_STATE__
   #

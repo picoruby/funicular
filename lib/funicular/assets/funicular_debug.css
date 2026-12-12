@@ -4,8 +4,15 @@
 .funicular-debug-highlight {
   outline: 2px solid var(--funicular-highlight-color, #00ff00) !important;
   outline-offset: -2px !important;
-  position: relative !important;
   box-shadow: inset 0 0 0 2px rgba(0, 255, 0, 0.2) !important;
+}
+
+/* The corner indicator is an absolutely positioned child, so a root
+   with no position of its own becomes relative. :where() gives the rule
+   a specificity of 0: any position the application sets (inline, class,
+   id) wins, so a fixed, absolute or sticky root keeps its layout. */
+:where(.funicular-debug-highlight) {
+  position: relative;
 }
 
 .funicular-debug-indicator {
@@ -46,28 +53,4 @@
 .funicular-debug-indicator:hover::before {
   opacity: 1 !important;
   transform: translateY(0) !important;
-}
-
-/* PicoRuby DevTools Selected Component Highlight */
-.picoruby-devtools-selected {
-  position: relative !important;
-}
-
-.picoruby-devtools-selected::after {
-  content: '' !important;
-  position: absolute !important;
-  top: 0 !important;
-  left: 0 !important;
-  right: 0 !important;
-  bottom: 0 !important;
-  background-color: rgba(0, 122, 204, 0.1) !important;
-  background-image: repeating-linear-gradient(
-    45deg,
-    transparent,
-    transparent 10px,
-    rgba(0, 122, 204, 0.15) 10px,
-    rgba(0, 122, 204, 0.15) 20px
-  ) !important;
-  pointer-events: none !important;
-  z-index: 999998 !important;
 }

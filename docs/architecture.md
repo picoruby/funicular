@@ -38,6 +38,7 @@ stay free of browser-only calls on any server code path
 | `patcher.rb`                                            | `Patcher.apply(dom, patches)` -- apply patches to the real DOM                                  |
 | `html_serializer.rb`                                    | `VDOM::HTMLSerializer` -- VDOM to HTML string (used by SSR)                                     |
 | `router.rb`                                             | Client-side router, route DSL, per-runtime route helper object, History API                     |
+| `query.rb`                                              | `Funicular::Query` -- read and write a query string with the Rails parameter names              |
 | `model.rb`                                              | Object-REST Mapper (`all`/`find`/`create`/`update`/`destroy`, path expansion, 422 to `errors`, conditional GET against the replica) + local query API (`storage`/`refresh`, associations, `migrate` blocks) |
 | `db.rb`                                                 | `Funicular::DB`: local SQLite databases, DDL derivation, snapshot persistence, change events, `wipe` |
 | `relation.rb`                                           | Lazy chainable Relation and SQL builder for local queries                                       |
@@ -57,6 +58,64 @@ VDOM by calling `render`, diffs it against the previous VDOM with `Differ`,
 and applies the result with `Patcher`. Event handlers are native DOM listeners,
 re-bound on each render.
 
+A handler does not run in the event dispatch. The listener puts the event in
+a queue, and the handler runs as a task after the dispatch. That is why a
+handler can call `fetch` and `await`. It has three effects:
+
+- `event.preventDefault` and `event.stopPropagation` in a handler are too
+  late. The picoruby-wasm listener calls `preventDefault` in the dispatch for
+  a `submit` and for a click on an `<a>`. The `stop_propagation:` prop of an
+  element makes the listener call `stopPropagation` in the dispatch.
+- The handlers of one click on nested elements run in no fixed order.
+  `link_to` and `button_to` set `stop_propagation: true` for that reason.
+- An event can wait in its queue while another handler unmounts the
+  component. Every handler block starts with `next unless @mounted`, and
+  such an event is dropped.
+
+One round of `patch()` has three steps:
+
+- `component_will_update`
+- the render (`updating?` is true from the first step to the end of this one)
+- the hooks: `component_mounted` of each new child, then `component_updated`
+
+`component_updated` can take 2 parameters: `prev_props` and `prev_state`.
+They are the props and the state of the render before this one.
+`build_vdom` keeps the references, and it makes no copy.
+`Component#call_component_updated` reads the arity of the hook, so a hook
+with no parameter stays valid.
+
+A hook can suspend its task. A child that fetches in `component_mounted` does
+that. The component is not updating then, so a `patch()` from another task
+(an input event) renders at once. A `patch()` from inside a hook merges its
+state at once and renders in the next round of the same call. A hook that
+patches in every round raises `Funicular::UpdateLoopError` after 50 rounds.
+The component assigns its VDOM before the hooks run, so a render during a
+suspended hook compares against the DOM of that moment.
+
+The `Differ` decides if a child component is the same child:
+
+- Another component class makes a new child.
+- A changed data prop makes a new child. With `preserve: true` the child
+  keeps its instance and renders again.
+- A changed Proc prop keeps the instance. The child renders again and binds
+  its events again. A lambda written in `render` is a new object in each
+  render, so it does not tell if the child is the same.
+- Equal props (a `Method` from `method(:name)` is equal in each render) do
+  nothing.
+
+The router reads the path and the query of the location separately. The path
+selects the route, and the route selects the page. The query is data for that
+page: `Funicular::Query.parse` reads it, and the result joins the props of the
+page. A value of the path wins over a query value of the same name. All query
+values are Strings; `ids[]=1` gives an Array and `f[a]=1` gives a Hash.
+
+A navigation to another path makes a new page. A navigation that changes only
+the query keeps the page instance and its state. A page without a layout gets
+the new props and one `patch` round. Under layouts, the root gets the new
+location as `__route__`, and `outlet` mounts the page with `preserve: true`
+and a `key:` made from the path. `component_will_update` and
+`component_updated` run in both cases.
+
 Inside `render` (zero-arity as of 0.4.0), `self` is the component, so the
 DSL is bareword: HTML is authored as `div`, custom elements as
 `tag(:custom_element)`, child components as `component`, forms as `form_for`,
@@ -64,7 +123,8 @@ styles as `styles.name(variant)` or `styles[:name]`, resources as
 `resources[:name]`, and routes as `routes.user_path(id)`. Component state is
 explicitly read with `state[:name]` or `state.fetch(:name)`.
 
-Tag and helper names (~46 words) are reserved inside component classes:
+Tag and helper names (75 words: 60 tags and 15 helpers) are reserved inside
+component classes:
 defining one raises `DSLCollisionError` at class-definition time
 (`method_added`) or at first mount (`validate_dsl_conflicts!`, which also
 covers `attr_*` on mruby and included modules). `allow_dsl_override :name`
@@ -75,6 +135,18 @@ a local variable named after a tag shadows the zero-paren call form (write
 `option()` or rename the local). Procs handed to ANOTHER component --
 ErrorBoundary's `fallback:` -- run under that component's cursor and
 therefore receive an explicit view context instead of barewords.
+
+SVG has its own entry: `svg(props) { |s| ... }`. The block takes a
+`Funicular::SvgBuilder`, and every method of the builder makes an SVG
+element (`s.rect`, `s.g`). The builder holds no list of names. A
+`VDOM::Element` of SVG has `namespace == :svg`. The `Renderer` and the
+`Patcher` make such an element with `createElementNS`, because a browser
+draws an SVG element only in the SVG namespace. The `HTMLSerializer` writes
+plain markup, and the HTML parser of the browser gives the namespace. The
+`Differ` replaces an element when the namespace changes. `svg_tag(:g)`
+makes any SVG element, for a component that has one as its root. Only
+`s.foreignObject` takes HTML children. `tag(:svg)` raises, and an HTML
+element directly in an SVG element raises.
 
 Style definitions are bareword too: the class-level `styles do ... end`
 block runs on a BasicObject cleanroom builder, so any name (including
@@ -267,7 +339,20 @@ deprecated and removed once `refresh :live` ships.
 - `compiler.rb` -- runs the vendored `mrbc` (WebAssembly, via Node.js) to
   compile `app/funicular/**/*.rb` (models, then stores, then components, then
   initializers) into a single `app/assets/builds/app.mrb`. `-g` is added in
-  development for debug symbols.
+  development for debug symbols. Before `mrbc` runs, the compiler reads the
+  sources with Prism and stops on a top-level class that takes the name of a
+  built-in class or module of PicoRuby (`class Task < Funicular::Model`). Such
+  a file compiles, and the browser then raises `superclass mismatch`. The
+  names come from `vendor/picoruby/BUILTIN_CONSTANTS`. The gem depends on
+  `prism` for this check and for the order of the files.
+- `Compiler.source_files` gives the order, and the SSR runtime and the test
+  runner use the same list. In `models`, `stores` and `components` the order
+  is the order of the paths, with one change. A file comes after the files
+  that define what its class bodies need: the superclass, and each argument
+  of `include`, `extend` or `prepend`. A file that needs nothing keeps its
+  place. The compiler does not look at a constant in a method body, because
+  the method reads it when it runs. For files that need each other, the
+  compiler writes their names to the log.
 - `middleware.rb` -- development only; watches `app/funicular/` and recompiles on
   change, then invalidates the Propshaft asset cache.
 - `railtie.rb` -- inserts the middleware, exposes view helpers, loads the rake
@@ -302,6 +387,14 @@ deprecated and removed once `refresh :live` ships.
 - `vendor/picoruby/debug/` -- development runtime build (debug symbols)
 - `vendor/mrbc/` -- the mruby compiler (run through Node.js)
 
+It also copies the runtime for the DOM-backed Node.js tests from
+`build/picoruby-wasm-test/bin/` into `vendor/picoruby-test-node/`. Then it
+runs a script on that runtime and writes `vendor/picoruby/BUILTIN_CONSTANTS`:
+the top-level classes and modules of the runtime, one for each line
+(`class Task Object`, `module Machine`). The compiler reads this list. The
+browser runtime has a few more gems than the test runtime (markdown, drb);
+their classes are not in the list.
+
 Because `copy_wasm` reads sibling directories inside the picoruby repository, it
 only works from within that checkout -- see Development below.
 
@@ -332,6 +425,9 @@ embedded as `window.__FUNICULAR_STATE__` so the browser can hydrate the markup
 rather than rebuild it. Keep `render` deterministic and free of browser-only
 calls so the same code is safe on both sides.
 
+Pass `request.fullpath` as `path:` when a page reads the query. The query then
+joins the props on the server as it does in the browser.
+
 ## Development
 
 This repository is a submodule of
@@ -353,5 +449,5 @@ picoruby-indexeddb, picoruby-json, and the mruby `*-ext` gems).
 ## Testing
 
 - CRubyGem (Rails integration): `rake test` in this repository.
-- PicoGem runtime: `rake test:gems:picoruby[picoruby-funicular]` in the parent
+- PicoGem runtime: `rake test:gems:wasm[picoruby-funicular]` in the parent
   picoruby repository, where `mrbgems/picoruby-funicular` exists as a submodule.

@@ -138,6 +138,14 @@ class SSRTest < Minitest::Test
     assert_includes result[:html], "greeting"
   end
 
+  def test_query_in_the_path_joins_the_props
+    result = Funicular::SSR.render(path: "/greet/42?tab=bom", source_dir: APP_DIR)
+    assert_includes result[:html], "greeting"
+
+    _component_class, params = Funicular.router.match("/greet/42?tab=bom&ids[]=1&id=9")
+    assert_equal({ id: "42", tab: "bom", ids: ["1"] }, params)
+  end
+
   # --- Single-component render (no route lookup) ------------------------
 
   def test_render_component_renders_by_name_without_a_route

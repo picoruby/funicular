@@ -3040,8 +3040,14 @@ module Funicular
     # through the codec; keys absent from attrs store NULL (the server
     # row is authoritative, there is no partial merge). Fires the
     # model's change hook.
+    #
+    # A write that puts another value where the row had one ends every
+    # ETag entry of the table (see "the ETag entries and a row that
+    # changed under them" below).
     def self.replica_upsert(db, model, attrs)
-      replica_upsert_row(db, model, attrs)
+      detect = http_cache_entries?(db, model)
+      overwrote = replica_upsert_row(db, model, attrs, detect)
+      forget_http_cache(db, model) if overwrote
       model.local_table_changed
       true
     end
@@ -3053,15 +3059,51 @@ module Funicular
     def self.replica_upsert_all(db, model, rows)
       rows_size = rows.size
       return true if rows_size == 0
+      detect = http_cache_entries?(db, model)
       db.transaction do
+        overwrote = false
         i = 0
         while i < rows_size
-          replica_upsert_row(db, model, rows[i])
+          # One overwritten row ends the entries: no need to look further.
+          overwrote = true if replica_upsert_row(db, model, rows[i], detect && !overwrote)
           i += 1
         end
+        forget_http_cache(db, model) if overwrote
       end
       model.local_table_changed
       true
+    end
+
+    # ---- the ETag entries and a row that changed under them ----------
+    #
+    # An ETag entry (Model, "conditional GET") lists row ids, and a 304
+    # is answered from those rows. The rows are shared: the response of
+    # another path, or of a create or an update, writes the same row.
+    # When such a write puts ANOTHER value where the row had one, a 304
+    # for an older entry would be answered with a value that its path
+    # never sent. So that write ends every ETag entry of the table, and
+    # the next GET of each path is unconditional.
+    #
+    # A NULL that gets a value is not an overwrite: an index summary and
+    # a show detail fill one row between them, and their entries stay.
+    # The entry of the response that is being written is stored after
+    # the write, so it stays too.
+
+    def self.http_cache_prefix(model)
+      "#{Model::HTTP_CACHE_PREFIX}#{model.table_name}:"
+    end
+
+    # True when the table has an ETag entry: only then is a write worth
+    # the look at the row it replaces.
+    def self.http_cache_entries?(db, model)
+      ensure_meta_table(db)
+      rows = db.execute("SELECT 1 FROM \"#{META_TABLE}\" WHERE key LIKE ? LIMIT 1",
+                        ["#{http_cache_prefix(model)}%"])
+      !rows.empty?
+    end
+
+    def self.forget_http_cache(db, model)
+      delete_meta_prefix(db, http_cache_prefix(model))
     end
 
     class << self
@@ -3074,7 +3116,10 @@ module Funicular
       # show detail without the excerpt), and each one merges into the
       # single replica row instead of blanking the columns it omits. An
       # attribute sent as null IS written as NULL.
-      private def replica_upsert_row(db, model, attrs)
+      #
+      # With detect, the result tells if the write put another value
+      # where the row had one (a NULL that gets a value does not count).
+      private def replica_upsert_row(db, model, attrs, detect = false)
         columns = model.local_columns
         table = validate_identifier(model.table_name)
         names = columns.keys
@@ -3086,6 +3131,11 @@ module Funicular
         binds = []
         # @type var updates: Array[String]
         updates = []
+        # @type var differs: Array[String]
+        differs = []
+        # @type var differ_binds: Array[untyped]
+        differ_binds = []
+        id_bind = nil
         id_present = false
         names_size = names.size
         i = 0
@@ -3103,8 +3153,15 @@ module Funicular
           quoted = "\"#{name}\""
           cols << quoted
           marks << "?"
-          binds << Codec.encode(columns[name], value)
-          updates << "#{quoted} = excluded.#{quoted}" unless name == "id"
+          encoded = Codec.encode(columns[name], value)
+          binds << encoded
+          if name == "id"
+            id_bind = encoded
+          else
+            updates << "#{quoted} = excluded.#{quoted}"
+            differs << "(#{quoted} IS NOT NULL AND #{quoted} IS NOT ?)"
+            differ_binds << encoded
+          end
           i += 1
         end
         unless id_present
@@ -3112,10 +3169,18 @@ module Funicular
             "replica upsert into #{model.table_name} requires an id; " \
             "the server row has none"
         end
+        overwrote = false
+        if detect && !differs.empty?
+          found = db.execute(
+            "SELECT 1 FROM \"#{table}\" WHERE \"id\" = ? AND (#{differs.join(" OR ")})",
+            [id_bind] + differ_binds)
+          overwrote = !found.empty?
+        end
         conflict = updates.empty? ? "DO NOTHING" : "DO UPDATE SET #{updates.join(", ")}"
         db.execute("INSERT INTO \"#{table}\" " \
                    "(#{cols.join(", ")}) VALUES (#{marks.join(", ")}) " \
                    "ON CONFLICT(\"id\") #{conflict}", binds)
+        overwrote
       end
     end
 

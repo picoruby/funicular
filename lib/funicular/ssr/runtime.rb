@@ -24,6 +24,7 @@ module Funicular
       LOAD_ORDER = %w[
         0_tags
         environment_inquirer
+        query
         vdom
         html_serializer
         differ

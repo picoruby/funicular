@@ -25,7 +25,7 @@ module Funicular
 
     # Version of the @picoruby/wasm-wasi npm package whose builds are
     # vendored under lib/funicular/vendor/picoruby/. Written by the
-    # funicular:vendor rake task at gem build time.
+    # copy_wasm rake task.
     def vendored_wasm_version
       @vendored_wasm_version ||= File.read(File.join(VENDOR_PICORUBY_DIR, "VERSION")).strip
     rescue Errno::ENOENT

@@ -132,7 +132,7 @@ namespace :funicular do
       vendor_root = File.expand_path("../funicular/vendor/picoruby", __dir__)
       unless Dir.exist?(vendor_root)
         abort "Vendored PicoRuby artifacts not found at #{vendor_root}. " \
-              "Reinstall the funicular gem or run `rake funicular:vendor` from a checkout."
+              "Reinstall the funicular gem or run `rake copy_wasm` from a checkout."
       end
 
       dest_root = Rails.root.join("public", "picoruby")

@@ -1,4 +1,9 @@
 module Funicular
+  # Raised by Component#patch when a component does not settle: every
+  # update of it runs patch again (an unconditional patch in
+  # component_updated, for example).
+  class UpdateLoopError < StandardError; end
+
   class Component
     class StateAccessor
       def initialize(state_hash)
@@ -120,6 +125,8 @@ module Funicular
       @event_listeners = [] #: Array[Integer]
       @mounted = false
       @updating = false
+      @pending_patch = nil
+      @update_hook_tasks = [] #: Array[Task]
       @child_components = [] #: Array[Funicular::Component]
 
       # Initialize suspense state
@@ -418,39 +425,99 @@ module Funicular
       @suspense_definitions ||= {}
     end
 
-    # True while patch is re-rendering this component. Callers that would
-    # re-enter patch from inside that render (for example a child page that
-    # navigates in component_mounted) must take another path, because patch
-    # ignores nested calls.
+    # True while patch is re-rendering this component: from
+    # component_will_update to the end of the DOM update. The hooks that
+    # follow (component_mounted of new children, component_updated) run
+    # after it, when this is false again.
     def updating?
       @updating
     end
 
-    # Update state and trigger re-render
+    # The renders one patch may run in a row: its own, and one for each
+    # round of patches that arrived during the render before.
+    MAX_UPDATE_ROUNDS = 50
+
+    # Update state and trigger re-render.
+    #
+    # One round is: component_will_update, the render, then the hooks
+    # (component_mounted of new children, component_updated).
+    #
+    # A patch that a hook of the round calls, in the same task, does not
+    # render inside the round. Its state is merged at once, so code that
+    # reads state sees it, and patch renders it in the next round. The
+    # same holds for a patch that arrives during the render itself. A
+    # component whose hook patches in every round never settles: that
+    # raises UpdateLoopError after MAX_UPDATE_ROUNDS renders.
+    #
+    # A hook may suspend its task (a child that fetches in
+    # component_mounted). A patch from another task meanwhile, an input
+    # event for example, is a patch of its own: it renders at once.
     def patch(new_state)
       return unless @mounted
-      return if @updating
 
-      begin
-        @updating = true
-        component_will_update if respond_to?(:component_will_update)
+      # Convert JS::Object values to Ruby native types automatically
+      normalized_state = {} #: Hash[Symbol, untyped]
+      new_state.each do |key, value|
+        normalized_state[key] = normalize_state_value(value)
+      end
 
-        # Convert JS::Object values to Ruby native types automatically
-        normalized_state = {} #: Hash[Symbol, untyped]
-        new_state.each do |key, value|
-          normalized_state[key] = normalize_state_value(value)
-        end
-
+      task = Task.current
+      if @updating || update_hooks_running_in?(task)
         @state = @state.merge(normalized_state)
         @state_accessor = nil  # Invalidate accessor to reflect new state
-        re_render
+        pending = @pending_patch
+        @pending_patch = pending ? pending.merge(normalized_state) : normalized_state
+        return
+      end
 
-        component_updated if respond_to?(:component_updated)
+      rounds = 0
+      rendering = false
+      begin
+        while true
+          @updating = true
+          rendering = true
+          component_will_update if respond_to?(:component_will_update)
+
+          # What arrived since the last render: the patches of the round
+          # before, and a patch during component_will_update. They are
+          # newer than this round's own state, so they go on top.
+          late = @pending_patch
+          @pending_patch = nil
+          normalized_state = normalized_state.merge(late) if late
+
+          @state = @state.merge(normalized_state)
+          @state_accessor = nil  # Invalidate accessor to reflect new state
+          render_update
+          @updating = false
+          rendering = false
+
+          run_update_hooks(task)
+
+          pending = @pending_patch
+          break unless pending
+          # Unmounted in a hook: nothing is left to render.
+          unless @mounted
+            @pending_patch = nil
+            break
+          end
+          # Another task is in its render: that render takes the pending
+          # state with it.
+          break if @updating
+          rounds += 1
+          if MAX_UPDATE_ROUNDS <= rounds
+            raise UpdateLoopError,
+              "#{self.class} did not settle after #{MAX_UPDATE_ROUNDS} renders in a row: " \
+              "patch(#{pending.keys.join(', ')}) runs in every update. " \
+              "Give the patch in the hook a condition, so that it stops when the state is right."
+          end
+          normalized_state = {} #: Hash[Symbol, untyped]
+        end
       rescue => e
+        @pending_patch = nil
         component_raised(e) if respond_to?(:component_raised)
         raise e
       ensure
-        @updating = false
+        @updating = false if rendering
       end
     end
 
@@ -623,6 +690,13 @@ module Funicular
       previous_children = @current_children
       @rendering = true
       @current_children = nil
+      # What component_updated gets as the previous props and state: the
+      # ones of the render before this one. A new Hash replaces props and
+      # state at every change, so the references are enough.
+      @previous_props = @rendered_props
+      @previous_state = @rendered_state
+      @rendered_props = @props
+      @rendered_state = @state
       begin
         result = render
       ensure
@@ -641,6 +715,29 @@ module Funicular
       vnode
     end
 
+    # Calls the component_updated of the application, when it has one.
+    # Called by patch and by the Patcher (a kept child that rendered).
+    # The hook may take the props and the state of the render before:
+    #
+    #   def component_updated(prev_props, prev_state)
+    #     load_rows unless prev_props[:tab] == props[:tab]
+    #   end
+    #
+    # A hook with no parameter is called with none. prev_state is the
+    # Hash of the state (prev_state[:name]).
+    def call_component_updated
+      return unless respond_to?(:component_updated)
+      hook = method(:component_updated)
+      arity = hook.arity
+      if arity == 0
+        hook.call
+      elsif arity == 1
+        hook.call(@previous_props || @props)
+      else
+        hook.call(@previous_props || @props, @previous_state || @state)
+      end
+    end
+
     # Bind event handlers to DOM elements
     # Called by VDOM::Renderer and Patcher
     def bind_events(dom_element, vnode)
@@ -656,11 +753,20 @@ module Funicular
 
         event_name = key_str[2..-1]&.downcase || ""
         event_types << event_name
+        stops = stops_propagation?(vnode.props[:stop_propagation], event_name)
+
+        # Every handler block starts with `next unless @mounted`. A
+        # handler runs as a task after the event dispatch, and an event
+        # can wait in its queue while another handler unmounts this
+        # component (a link in a row with an onclick): that event is
+        # dropped, because its handler would read the state of a
+        # component that is gone.
 
         # addEventListener expects a block, not a Proc
         callback_id = case value
         when Symbol
-          result = dom_element.addEventListener(event_name) do |event|
+          result = dom_element.addEventListener(event_name, stop_propagation: stops) do |event|
+            next unless @mounted
             begin
               self.send(value, event)
             rescue => e
@@ -671,7 +777,8 @@ module Funicular
           end
           result
         when Method
-          result = dom_element.addEventListener(event_name) do |event|
+          result = dom_element.addEventListener(event_name, stop_propagation: stops) do |event|
+            next unless @mounted
             begin
               # @type var value: Method
               # Check if Method expects arguments (arity)
@@ -688,7 +795,8 @@ module Funicular
           end
           result
         when Proc
-          result = dom_element.addEventListener(event_name) do |event|
+          result = dom_element.addEventListener(event_name, stop_propagation: stops) do |event|
+            next unless @mounted
             begin
               # @type var value: Proc
               # Check if Proc expects arguments (arity)
@@ -711,10 +819,16 @@ module Funicular
         @event_listeners << callback_id
       end
 
-      # Add debug attribute for DevTools. A node with event handlers is an
-      # Element; the test narrows the type for steep.
-      if Funicular::Debug.enabled? && event_types.length > 0 && dom_element.is_a?(JS::Element)
-        dom_element.setAttribute("data-event-listeners", event_types.join(","))
+      # Debug attribute for DevTools: the event types bound on this element.
+      # An element that has no handler left loses the attribute, so it
+      # always tells the handlers of the last render. The is_a? test
+      # narrows the type for steep.
+      if Funicular::Debug.enabled? && dom_element.is_a?(JS::Element)
+        if event_types.length > 0
+          dom_element.setAttribute("data-event-listeners", event_types.join(","))
+        else
+          dom_element.removeAttribute("data-event-listeners")
+        end
       end
 
       # Recursively bind events for children
@@ -819,18 +933,44 @@ module Funicular
       __view__.component(component_class, props, &block)
     end
 
+    # An <svg> element. The block takes a builder; every method of the
+    # builder makes an SVG element (see Funicular::SvgBuilder).
+    def svg(props = {}, &block)
+      __view__.svg_tag(:svg, props, &block)
+    end
+
+    # Any SVG element, for a component that has one as its root:
+    #
+    #   def render
+    #     svg_tag(:g) { |s| s.rect(height: props[:value]) }
+    #   end
+    def svg_tag(name, props = {}, &block)
+      __view__.svg_tag(name, props, &block)
+    end
+
+    # A text node beside the elements of a block (see ViewContext#text_node).
+    def text_node(value)
+      __view__.text_node(value)
+    end
+
     def outlet
       router = @runtime&.router
       depth = router&.current_layouts&.index(self.class)
       return unless router && depth
 
+      # __route__ is the path with its query: a change of the query alone
+      # must reach the page through every layout.
       nested = router.current_layouts[depth + 1]
-      return component(nested, preserve: true, __route__: router.current_path) if nested
+      return component(nested, preserve: true, __route__: router.current_location) if nested
 
       route = router.current_route
       return unless route
 
-      component(route[0], route[1])
+      # The path decides which page is mounted: the key makes a new page
+      # when the path changes (/drawings/1 -> /drawings/2), and preserve
+      # keeps the page when only the query changes (?open=1 -> ?open=2).
+      # The kept page renders with the new props.
+      component(route[0], route[1].merge(preserve: true, key: "page:#{router.current_path}"))
     end
 
     def form_for(model_key, options = {}, &block)
@@ -891,10 +1031,21 @@ module Funicular
       end
     end
 
+    # A link stops its click (stop_propagation: true unless the caller
+    # passes false). The handlers run as tasks in no fixed order: with an
+    # onclick on an ancestor (a table row), the handler of the row could
+    # navigate first, and the click on the link would go to the page of
+    # the row. An onclick: of the caller runs before the navigation.
+    #
+    # No preventDefault here: the handler runs after the dispatch, where
+    # it has no effect. The picoruby-wasm listener calls it in the
+    # dispatch for a click on an <a>.
     def build_link_to(h, path, method: :get, **options, &block)
+      own_onclick = options[:onclick]
       merged_options = options.merge(href: path)
+      merged_options[:stop_propagation] = true unless options.key?(:stop_propagation)
       merged_options[:onclick] = ->(event) {
-        event.preventDefault
+        call_event_handler(own_onclick, event) if own_onclick
         if method.to_s.downcase.to_sym == :get
           handle_link_click(path)
         else
@@ -904,11 +1055,16 @@ module Funicular
       h.a(merged_options, &block)
     end
 
+    # As build_link_to: the click stops here, and an onclick: of the
+    # caller runs before the request.
     def build_button_to(h, path, method: :post, **options, &block)
-      merged_options = options.merge(
-        type: options[:type] || "button",
-        onclick: -> { handle_link_with_method(path, method) }
-      )
+      own_onclick = options[:onclick]
+      merged_options = options.merge(type: options[:type] || "button")
+      merged_options[:stop_propagation] = true unless options.key?(:stop_propagation)
+      merged_options[:onclick] = ->(event) {
+        call_event_handler(own_onclick, event) if own_onclick
+        handle_link_with_method(path, method)
+      }
       h.button(merged_options, &block)
     end
 
@@ -941,6 +1097,14 @@ module Funicular
     def re_render
       return unless @mounted
 
+      render_update
+      notify_mounted_children
+    end
+
+    # Bring the DOM to the state of now. @vdom is assigned here, before
+    # any hook runs: a hook may suspend its task, and a render that runs
+    # meanwhile must diff against the vdom of the DOM as it is.
+    def render_update
       new_vdom = build_vdom
       patches = VDOM::Differ.diff(@vdom, new_vdom)
 
@@ -957,16 +1121,99 @@ module Funicular
       bind_events(@dom_element, new_vdom)
       collect_refs(@dom_element, new_vdom)
       collect_child_components(new_vdom)
+      @vdom = new_vdom
+    end
 
-      # Mark child components as mounted and call their lifecycle hooks
-      @child_components.each do |child|
-        unless child.mounted
-          child.mounted = true
-          child.component_mounted if child.respond_to?(:component_mounted)
+    # Mark the children the last render added as mounted and call their
+    # component_mounted. A hook may suspend its task, and another render
+    # may run meanwhile. That render calls the hooks of the children it
+    # finds unmounted, so they are skipped here; so is a child it removed.
+    def notify_mounted_children
+      children = @child_components
+      i = 0
+      while i < children.length
+        child = children[i]
+        i += 1
+        next if child.mounted
+        next unless children.equal?(@child_components) || child_component?(child)
+        child.mounted = true
+        child.component_mounted if child.respond_to?(:component_mounted)
+      end
+    end
+
+    # The stop_propagation prop of an element: true stops every event the
+    # element has a handler for, a Symbol or a String names one event
+    # (:click), and an Array names several.
+    def stops_propagation?(setting, event_name)
+      return false unless setting
+      return true if setting == true
+      if setting.is_a?(Array)
+        i = 0
+        while i < setting.length
+          return true if setting[i].to_s.downcase == event_name
+          i += 1
+        end
+        return false
+      end
+      setting.to_s.downcase == event_name
+    end
+
+    # Call a handler as bind_events does: a Symbol names a method of the
+    # component, a Method or a Proc takes the event when it has a parameter.
+    def call_event_handler(handler, event)
+      if handler.is_a?(Symbol)
+        send(handler, event)
+      elsif handler.arity == 0
+        handler.call
+      else
+        handler.call(event)
+      end
+    end
+
+    def child_component?(component)
+      children = @child_components
+      i = 0
+      while i < children.length
+        return true if children[i].equal?(component)
+        i += 1
+      end
+      false
+    end
+
+    # True while this task runs the hooks that follow a render of this
+    # component (see run_update_hooks).
+    def update_hooks_running_in?(task)
+      tasks = @update_hook_tasks
+      i = 0
+      while i < tasks.length
+        return true if tasks[i].equal?(task)
+        i += 1
+      end
+      false
+    end
+
+    # The hooks after a render: component_mounted of the children the
+    # render added, then component_updated. The component is not updating
+    # here. A hook may suspend its task (a child that fetches in
+    # component_mounted), and a patch from another task then renders at
+    # once. A patch from this task, that is from inside a hook, waits for
+    # the hooks to end: patch renders it in its next round.
+    def run_update_hooks(task)
+      @update_hook_tasks << task
+      begin
+        notify_mounted_children
+        call_component_updated if @mounted
+      ensure
+        tasks = @update_hook_tasks
+        i = 0
+        while i < tasks.length
+          if tasks[i].equal?(task)
+            tasks.delete_at(i)
+            break
+          end
+          i += 1
         end
       end
-
-      @vdom = new_vdom
     end
 
     # Add data-component attribute to the root element

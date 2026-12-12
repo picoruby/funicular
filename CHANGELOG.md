@@ -16,9 +16,120 @@
 - A path placeholder the call cannot fill (`Comment.all` against
   `/posts/:post_id/comments` without a `post_id`) raises `ArgumentError`
   instead of sending the literal `:post_id`.
+- A `patch` that a lifecycle hook calls during an update
+  (`component_will_update`, `component_updated`, a child's
+  `component_mounted`) is applied. It was ignored. A hook that patches with
+  a condition (`patch(width: w) unless state[:width] == w`) now works. A
+  hook that patches in every update never settles, and raises
+  `Funicular::UpdateLoopError` after 50 renders in a row: give the patch a
+  condition.
+- A child component that gets a lambda from its parent
+  (`component(Row, on_pick: -> { ... })`) keeps its instance and its state
+  when the parent renders again. The parent made a new child in every
+  render, because a lambda is a new object each time: the child lost its
+  state and ran `component_mounted` again. The child now renders with the
+  new props and binds its events again. A change of a data prop still makes
+  a new child, unless the child has `preserve: true`. To get a new child on
+  purpose, change its `key:`.
+- `Component#updating?` is false in `component_updated` and in the
+  `component_mounted` of a child that an update added. These hooks now run
+  after the update. A page that navigates from `component_mounted` under a
+  layout keeps the mounted layout chain; the router mounted a new chain.
+- `tag(:svg)` raises `ArgumentError`. It made an HTML element that a
+  browser does not draw. Use `svg(props) { |s| ... }`. An HTML tag helper
+  directly in an SVG element (`tag(:rect)` in the block of `svg`) raises
+  for the same reason.
+- `svg` and `svg_tag` are reserved names in a component. A component that
+  defines a method with one of these names raises `DSLCollisionError`.
+- `link_to` and `button_to` stop the propagation of their click. A handler
+  on an ancestor (an `onclick` on the table row of the link) no longer
+  runs for a click on the link. A listener that needs these clicks (one on
+  `document` that closes a menu) does not get them: pass
+  `stop_propagation: false` to the link.
+- The query string of the location is part of a page's props:
+  `/drawings?open=2` gives `props[:open] == "2"`. A page that read a prop
+  with the name of a query key gets a String there now. A value of the
+  path wins over a query value of the same name.
+- A Model GET writes an Array parameter as `ids[]=1&ids[]=2` and a Hash
+  parameter as `f[status]=done` (the Rails parameter names). An Array was
+  `ids=1&ids=2`, of which Rails reads the last value only, and a Hash was
+  its `inspect` text. A `nil` parameter is not written; it was the bare
+  key.
+- A page under a layout has `props[:preserve] == true`. `outlet` sets it
+  to keep the page when only the query changes.
+- Under a layout, each path has its own page instance. Two paths with the
+  same component class and equal props kept one instance before.
+- A component that is the root of its parent's render is replaced when
+  its `key:` changes, `preserve: true` or not.
+- An `onclick:` passed to `link_to` or `button_to` runs before the
+  navigation or the request. It was dropped without a trace.
+- A handler does not run on a component that is no longer mounted. An
+  event that waited in its queue while another handler unmounted the
+  component is dropped.
+- `Funicular::HTTP::Response#error?` takes an empty value under `"error"`
+  or `"errors"` (`nil`, `false`, `""`, `[]`, `{}`) as no error, and it
+  returns `true` or `false`. A 2xx response for a record with
+  `errors: []` was a failure.
+- `Funicular::HTTP::Response#error_message` always returns a message when
+  `error?` is true. For an error status with no message in the body (an
+  HTML error page, an empty body, an empty value) it returns the status,
+  `"HTTP 500"`. It returned `nil`, so the block of a Model call received
+  `(nil, nil)`: a block that reads only `error` took the failure as a
+  success. Code that reads `response.error_message || "a text"` now shows
+  `"HTTP 500"` and not the text.
+- The value of a tag's block is a child only when it is a String, a
+  number, a VNode or a component class, or an Array of those. Any other
+  value was drawn as its `to_s` text: the Array that an `each` returns
+  when it made no element, `true`, a Symbol, a Hash.
+- `text_node` is a reserved name in a component. A component that defines
+  a method with this name raises `DSLCollisionError`.
 
 ### Added
 
+- `text_node(value)` puts a text node at its place in a block, for text
+  beside an element: `p { strong { "Note" }; text_node " read this" }`.
+  The value of a block is its text only when the block makes no element.
+  In development, a block that makes an element and then gives a String
+  tells on the console that the String is not drawn, once for each
+  component class.
+- `component_updated` can take the props and the state of the render
+  before: `def component_updated(prev_props, prev_state)`. A page reads
+  them to load again when its query changes
+  (`prev_props[:tab] == props[:tab]`). `prev_state` is a Hash. A hook with
+  no parameter is called as before.
+- Router: a route helper takes a Hash for the query:
+  `routes.drawings_path(open: 2)` is `/drawings?open=2`, and
+  `routes.drawing_path(1, tab: "bom")` is `/drawings/1?tab=bom`.
+  `Router#current_search` and `Router#current_location` tell the query
+  and the path with its query.
+- `Funicular::Query.parse`, `build` and `append` read and write a query
+  string with the Rails parameter names (`ids[]`, `f[status]`).
+- `Funicular::SSR.render(path:)` takes a path with a query
+  (`request.fullpath`), and the query joins the props as in the browser.
+- `stop_propagation:` on an element keeps its events from the handlers of
+  the ancestors: `button(onclick: -> { remove(row) }, stop_propagation:
+  true)`. `true` stops every event the element has a handler for; a Symbol
+  or an Array names the events (`:click`). A handler runs as a task after
+  the event dispatch, so `event.stopPropagation` in a handler is too late;
+  the listener stops the event in the dispatch (needs the
+  `stop_propagation:` option of `JS::Object#addEventListener` in
+  picoruby-wasm). The prop is not written as an HTML attribute.
+
+- `Funicular::HTTP.post`, `patch` and `put` send a multipart body:
+  `HTTP.post(url, form: { title: "x", file: js_file })`. A JS `File` or
+  `Blob` stays a JS object, so its bytes never become a Ruby String. The
+  keys follow the Rails parameter names: a Hash value makes `doc[title]`,
+  an Array value makes `tags[]`, `nil` is not sent. A JS `FormData` as the
+  body goes as it is. The response is the usual `HTTP::Response`.
+- SVG: `svg(props) { |s| ... }` makes an `<svg>` element that a browser
+  draws. The block takes a builder, and every method of the builder makes
+  an SVG element: `s.rect(x: 0)`, `s.g { s.text(x: 0) { "label" } }`. The
+  names stay off the component, so `text`, `line` and `path` do not collide
+  with the methods of an application. HTML goes in `s.foreignObject` with
+  the usual tag helpers. `svg_tag(:g) { |s| ... }` makes any SVG element,
+  for a component that has one as its root. The browser side makes these
+  elements with `createElementNS`; an `<svg>` built with `tag(:svg)` was an
+  HTML element and showed nothing.
 - Object-REST Mapper: endpoints derive from the Rails routes.
   `Funicular::Schema.build(Post, attributes: ...)` walks the application's
   routes to the model's controller (`Post` -> `posts`, `Admin::Post` ->
@@ -86,6 +197,108 @@
 - `HTTP::Response#etag`, `#not_modified?`, `#no_store?`, and
   `HTTP.get(url, headers:)`.
 - `Funicular::Model::Errors.from_hash` and `Errors#to_s`.
+- The bundled PicoRuby runtime has more `Enumerable` and `Array` methods:
+  `count`, `sum`, `sort_by`, `group_by`, `none?`, `find_index`, `flat_map`,
+  `each_slice`, `zip` and others. The runtime before it raised
+  `NoMethodError` for them.
+- The compiler stops on an application class that takes the name of a
+  built-in class or module of PicoRuby, for example
+  `class Task < Funicular::Model` (`Task`, `Thread`, `File`, `Time` and
+  `Data` are built in). Such a file compiled, and the browser then raised
+  `superclass mismatch for Task`. The message names the file and the
+  line, and shows the way out: another name with `table_name "tasks"`, or a
+  module of the application. `rake copy_wasm` writes the list of built-in
+  names from the runtime. The check needs the `prism` gem (a default gem
+  from Ruby 3.3), and the gem depends on it.
+- A file loads after the files that define the superclass and the included
+  modules of its classes. `components/docs/panel.rb` with
+  `class Panel < RequestPanel` loads after
+  `components/requests/request_panel.rb`; the order of the paths gave a
+  `NameError` in the browser. The change is in `models`, `stores` and
+  `components`, each apart, and the SSR runtime and the test runner use
+  the same order. An application that loads today keeps its order. The gem
+  depends on `prism` for this.
+- 21 tags in the bareword DSL: `b`, `i`, `em`, `strong`, `small`, `mark`,
+  `sub`, `sup`, `pre`, `blockquote`, `figure`, `figcaption`, `picture`,
+  `dl`, `dt`, `dd`, `fieldset`, `optgroup`, `datalist`, `tfoot` and
+  `iframe`. A component that defines a method with one of these names now
+  raises `DSLCollisionError` when it loads: rename the method, or declare
+  `allow_dsl_override`. Any other element still goes through `tag`:
+  `tag(:details) { tag(:summary) { "More" } }`.
+
+### Fixed
+
+- `Funicular::FileUpload.upload_with_formdata` waits for the response. It
+  polled for 10 seconds and then returned without a call of its block: a
+  large file or a slow line left the page with no result. It sends through
+  `Funicular::HTTP` now, with no `<script>` element and no time limit of
+  its own. An error status with no `error` key in the body reports
+  `{"error" => "HTTP 500"}`; it looked like a success. The session check
+  of every other request applies to it too.
+- The bundled PicoRuby runtime has no limit for the length of a String.
+  The limit was 1 MiB: a response body over it (`Model.find` of a large
+  record) stopped the whole application with `RuntimeError: unreachable`.
+  A promise result that the runtime cannot make into a Ruby value now
+  raises in the task that waits for it.
+- The bundled PicoRuby runtime starts a task at once when a promise
+  settles or an event arrives. The task waited up to 4 ms for a timer:
+  each `await` and each event handler started that much later. Requests
+  that run one after another are about 3 ms faster each.
+- A 304 was answered with a value that its path did not send. The rows
+  that answer a 304 are shared, and the response of another path, of a
+  `create` or of an `update` wrote the same row. A write that replaces a
+  value of a row now ends every `ETag` entry of that table, so the next
+  GET of each path is unconditional. A `NULL` that gets a value does not
+  end the entries.
+- `Funicular.load_schemas` sends the schema requests together, one task
+  for each request. It sent them one after another, so the wait was the
+  sum of all the round trips. In a measurement of the two ways in Chrome
+  (85 requests, a server that answers in 40 ms), the time went from 3.8 s
+  to 0.6 s. The caller continues after all schemas are loaded, as before.
+- A navigation that changes only the query (`/drawings?open=1` to
+  `/drawings?open=2`, by `link_to`, `navigate` or the back button)
+  renders the page. The router compared the path alone and did nothing,
+  so the address bar and the page disagreed. The page keeps its instance
+  and its state, and it renders with the new props; a navigation to
+  another path makes a new page, as before.
+- A click on a `link_to` in an element with an `onclick` ran both
+  handlers, in no fixed order: the handler of the row ran on a component
+  that the navigation had unmounted (`NoMethodError` on its state), or it
+  navigated first and the link went to the wrong page.
+- `Component#patch` keeps a patch that arrives while the component is
+  updating. It was dropped without a trace. The usual case: a child loads
+  its data in `component_mounted`, the fetch suspends the task, and that
+  task is the one inside the parent's `patch`; every `patch` on the parent
+  until the response (an `oninput` handler, a `form_for` field) was lost.
+  The lifecycle hooks now run after the update, so such a patch renders at
+  once.
+- A render that runs while a child's `component_mounted` is suspended (a
+  suspense resource that resolves, for example) no longer mounts the new
+  children a second time. The component kept the old virtual DOM until
+  the hooks returned.
+- A child with `preserve: true` calls the lambda of the parent's last
+  render. A handler bound straight to a prop (`onclick: props[:on_pick]`)
+  kept the lambda of the render that first made the element.
+- The component highlighter no longer changes the `position` of a component
+  root. `funicular_debug.css` set `position: relative !important` on every
+  root, so a root with `position: fixed`, `absolute` or `sticky` (a modal
+  overlay, for example) lost its layout in development only. The rule now
+  has a specificity of 0 (`:where()`), and applies only to a root that has
+  no `position` of its own. Run `rake funicular:install:debug_assets` again
+  after the update: the task copies the stylesheet into the application.
+- `Funicular::Testing::DOMTest#input` sets the value it is given. In the
+  Node runner it typed the string `"undefined"` for every value.
+- The `data-event-listeners` debug attribute goes away with the handlers.
+  An element that had an event handler kept the attribute after a render
+  that bound none.
+
+### Removed
+
+- The `.picoruby-devtools-selected` rules of `funicular_debug.css`. The
+  DevTools extension no longer sets that class.
+- `Funicular::FileUpload::JS_HELPER_CODE` and the JS function
+  `window.funicularFormDataUpload`. `Funicular::FileUpload.mount` stays
+  and does nothing.
 
 ## [0.5.2] - 2026-09-29
 

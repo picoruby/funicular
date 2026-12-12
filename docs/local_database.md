@@ -223,6 +223,10 @@ set is only a valid boot when no replica models are declared -- replica models
 with zero loaded schemas would mean mounting components over nonexistent
 tables, so that is a boot failure too.
 
+`load_schemas` makes one task for each schema request, so the requests are
+out together. The caller continues after all the tasks end. A request task
+that ends with an exception settles its slot as a failure.
+
 The schema fingerprint covers only what affects SQLite DDL -- table names,
 column names and types, and the id type. Endpoint or validation changes on
 the server do NOT rebuild the replica. The fingerprint is the canonical
@@ -264,6 +268,14 @@ end
 The model never remembers a response with `Cache-Control: no-store`.
 Ephemeral models and apps without the local database keep the
 unconditional GET.
+
+The rows that answer a 304 are shared. The response of another path, of a
+`create` or of an `update` writes the same row when it has the same id.
+When such a write replaces a value of the row with another value, the model
+forgets every `ETag` entry of that table. The next GET of each path is then
+unconditional, so a 304 never returns a value that its path did not send.
+A `NULL` that gets a value is not a replacement: an index summary and a show
+detail fill one row, and their entries stay.
 
 The axis exists because it has a future: `refresh :auto`
 (stale-while-revalidate against an authoritative index endpoint) and
@@ -647,6 +659,14 @@ The merge has one requirement on the server. Send a cleared attribute as
 `null`. A key that the response omits keeps its old value in the replica.
 Thus, do not drop nil keys (Jbuilder `ignore_nil!`, `as_json.compact`)
 from a resource that a replica model fetches.
+
+The merge has a second requirement. One id is one resource: an attribute of
+one id has the same value in every response. The replica has one row for
+each id, and `Model.local` and `watch` read the value that the last response
+wrote. Do not read one id with different contents by the query (a singular
+resource with `?tab=a` and `?tab=b`, for example). Give each content its own
+id instead (`"board:a"`, `"board:b"`), or declare the model
+`storage :ephemeral`.
 
 A server-side validation failure reads like a client-side one. Render it
 the Rails way:

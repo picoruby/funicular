@@ -24,10 +24,16 @@ module Funicular
       header footer nav section article aside
       img video audio canvas
       br hr
+      b i em strong small mark sub sup
+      pre blockquote
+      figure figcaption picture
+      dl dt dd
+      fieldset optgroup datalist
+      tfoot iframe
     ]
 
     HELPER_NAMES = %w[
-      tag component form_for link_to button_to suspense
+      tag svg svg_tag text_node component form_for link_to button_to suspense
       state props styles resources routes patch
     ]
 

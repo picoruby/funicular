@@ -46,7 +46,9 @@ module Funicular
       def self.diff_element(old_node, new_node)
         patches = [] #: Array[Patch]
 
-        if old_node.tag != new_node.tag
+        # The same tag name in another namespace is another element
+        # (<a> of HTML and <a> of SVG).
+        if old_node.tag != new_node.tag || old_node.namespace != new_node.namespace
           return [Patch.replace(new_node, old_node)]
         end
 
@@ -208,47 +210,69 @@ module Funicular
         if old_node.component_class != new_node.component_class
           return [Patch.replace(new_node, old_node)]
         end
-
-        # If the component is marked for preservation,
-        # update its internal VDOM instead of replacing the whole component.
-        if new_node.props[:preserve]
-          instance = old_node.instance
-          return [Patch.replace(new_node, old_node)] unless instance # Fallback if instance is missing
-
-          new_node.instance = instance # Preserve the instance
-
-          # Check if data props (excluding Proc/Lambda) have changed
-          # Proc/Lambda props are always considered different between renders,
-          # but we want to ignore them for preservation purposes
-          data_props_changed = props_changed_excluding_procs?(old_node.props, new_node.props)
-
-          # If only Proc props changed, update props but skip VDOM rebuild
-          unless data_props_changed
-            instance.props = new_node.props
-            instance.children = new_node.children
-            return []
-          end
-
-          old_internal_vdom = instance.vdom
-          instance.props = new_node.props
-          instance.children = new_node.children
-          new_internal_vdom = instance.build_vdom
-          internal_patches = diff(old_internal_vdom, new_internal_vdom)
-
-          # Return a special patch that instructs the patcher to re-bind events
-          # Pass new_internal_vdom so patcher can update @vdom after applying patches
-          return [Patch.update_and_rebind(instance, internal_patches, new_internal_vdom)]
+        # Another key is another child, preserve or not. In a list of
+        # children the keys are matched before this point; this covers a
+        # component that is the root of its parent's render.
+        if old_node.key != new_node.key
+          return [Patch.replace(new_node, old_node)]
         end
 
-        # Original logic: If props changed, replace the entire component
-        if old_node.props != new_node.props || old_node.children != new_node.children
-          return [Patch.replace(new_node, old_node)]
+        # The props in two groups. A Proc (a lambda written in render) is
+        # a new object in each render, so it tells nothing about the
+        # child: only the data props decide if the child is the same.
+        data_props_changed = props_changed_excluding_procs?(old_node.props, new_node.props)
+        proc_props_changed = proc_props_changed?(old_node.props, new_node.props)
+        instance = old_node.instance
+
+        if new_node.props[:preserve]
+          # A preserved child keeps its instance whatever changed.
+          return [Patch.replace(new_node, old_node)] unless instance # Fallback if instance is missing
+        else
+          # Without preserve, a change of the data makes a new child.
+          if data_props_changed || old_node.children != new_node.children
+            return [Patch.replace(new_node, old_node)]
+          end
+          # No instance to hand the new Procs to: make a new child.
+          return [Patch.replace(new_node, old_node)] if proc_props_changed && !instance
         end
 
         # Copy instance reference so parent's @vdom keeps valid instance refs
         # This is needed for debug.rb's collect_direct_children to work correctly
-        new_node.instance = old_node.instance
-        []
+        new_node.instance = instance
+        return [] unless instance
+
+        # Nothing changed (data equal, the same Proc objects, a Method):
+        # the child has nothing to render.
+        unless data_props_changed || proc_props_changed
+          instance.props = new_node.props
+          instance.children = new_node.children
+          return []
+        end
+
+        # The instance stays and renders with the new props. A changed
+        # Proc needs that too: the child's elements hold the handlers of
+        # its last render, and those call the Procs of the render before.
+        old_internal_vdom = instance.vdom
+        instance.props = new_node.props
+        instance.children = new_node.children
+        new_internal_vdom = instance.build_vdom
+        internal_patches = diff(old_internal_vdom, new_internal_vdom)
+
+        # Return a special patch that instructs the patcher to re-bind events
+        # Pass new_internal_vdom so patcher can update @vdom after applying patches
+        [Patch.update_and_rebind(instance, internal_patches, new_internal_vdom)]
+      end
+
+      # True when a Proc prop is not the same object as before, or when a
+      # Proc prop came or went.
+      def self.proc_props_changed?(old_props, new_props)
+        old_props.each do |key, value|
+          return true if value.is_a?(Proc) && !value.equal?(new_props[key])
+        end
+        new_props.each do |key, value|
+          return true if value.is_a?(Proc) && !value.equal?(old_props[key])
+        end
+        false
       end
 
       # Helper method to check if props changed, excluding Proc/Lambda values

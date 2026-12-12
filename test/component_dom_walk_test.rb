@@ -46,11 +46,42 @@ class ComponentDomWalkTest < Picotest::Test
       @child_nodes[@child_nodes.index { |n| n.equal?(old_node) }] = new_node
     end
 
-    def addEventListener(name)
+    def addEventListener(name, stop_propagation: false)
       @listeners << name
     end
 
     def setAttribute(_key, _value); end
+  end
+
+  # An element the debug attribute code accepts: it is a JS::Element, and
+  # it keeps its attributes.
+  class ElementNode < JS::Element
+    attr_reader :attributes, :listeners
+
+    def initialize(child_nodes = [])
+      @child_nodes = child_nodes
+      @attributes = {}
+      @listeners = []
+    end
+
+    def [](key)
+      case key.to_s
+      when 'nodeType' then 1
+      when 'childNodes' then NodeList.new(@child_nodes)
+      end
+    end
+
+    def addEventListener(name, stop_propagation: false)
+      @listeners << name
+    end
+
+    def setAttribute(key, value)
+      @attributes[key] = value
+    end
+
+    def removeAttribute(key)
+      @attributes.delete(key)
+    end
   end
 
   def el(tag, props = {}, children = [])
@@ -68,6 +99,47 @@ class ComponentDomWalkTest < Picotest::Test
 
     assert_equal(['click'], button.listeners)
     assert_equal(input, component.collect_refs(root, vnode)[:field])
+  end
+
+  def test_debug_attribute_follows_the_handlers_of_the_last_render
+    button = ElementNode.new
+    root = ElementNode.new([button])
+    component = Funicular::Component.new
+    was_enabled = Funicular::Debug.enabled
+    Funicular::Debug.enabled = true
+    begin
+      with_handlers = el('div', {}, [el('button', { onclick: :clicked, oninput: :typed })])
+      component.bind_events(root, with_handlers)
+      assert_equal('click,input', button.attributes['data-event-listeners'])
+      assert_equal(false, root.attributes.key?('data-event-listeners'))
+
+      # The next render binds no handler on the button: the attribute of
+      # the render before must not stay.
+      component.bind_events(root, el('div', {}, [el('button', {})]))
+      assert_equal(false, button.attributes.key?('data-event-listeners'))
+    ensure
+      Funicular::Debug.enabled = was_enabled
+    end
+  end
+
+  def test_debug_attribute_is_not_written_when_debug_is_off
+    button = ElementNode.new
+    root = ElementNode.new([button])
+    component = Funicular::Component.new
+    was_enabled = Funicular::Debug.enabled
+    Funicular::Debug.enabled = false
+    was_server = Funicular.server?
+    # enabled? falls back to the environment when @enabled is false; the
+    # server flag turns it off whatever the environment is.
+    Funicular.server = true
+    begin
+      component.bind_events(root, el('div', {}, [el('button', { onclick: :clicked })]))
+      assert_equal(['click'], button.listeners)
+      assert_equal({}, button.attributes)
+    ensure
+      Funicular.server = was_server
+      Funicular::Debug.enabled = was_enabled
+    end
   end
 
   def test_hydration_restores_text_boundaries_before_hydrating_children

@@ -2,12 +2,19 @@ module Funicular
   class Router
     attr_reader :routes, :current_path, :url_helpers, :route_helpers, :current_route, :current_layouts
 
+    # The query string of the current location with its "?", or "".
+    # The path decides which page is mounted; the query is data for that
+    # page. A navigation that changes only the query keeps the page
+    # instance and gives it new props (see handle_route_change).
+    attr_reader :current_search
+
     def initialize(container)
       @container = container
       @routes = []
       @default_route = nil
       @current_component = nil
       @current_path = nil
+      @current_search = ""
       @current_route = nil
       @current_layouts = []
       @layout_stack = [] #: Array[singleton(Component)]
@@ -72,10 +79,24 @@ module Funicular
       instance
     end
 
+    # The current path with its query ("/drawings?open=2"), nil before the
+    # first route. Layouts get it as __route__, so a change of the query
+    # reaches the page through every layout.
+    def current_location
+      path = @current_path
+      return nil unless path
+      "#{path}#{@current_search}"
+    end
+
     # Resolve a path to [component_class, params] without any DOM/JS work.
-    # Public entry point used by server-side rendering.
+    # Public entry point used by server-side rendering. A query in the
+    # path ("/drawings?open=2") joins the params, as in the browser.
     def match(path)
-      find_route(path)
+      cut = path.index("?")
+      return find_route(path) unless cut
+
+      component_class, params = find_route(path[0, cut].to_s)
+      [component_class, params_with_query(params, path[cut..-1].to_s)]
     end
 
     # Start listening to popstate
@@ -105,7 +126,7 @@ module Funicular
       @popstate_callback_id = JS.global.addEventListener('popstate') do |event|
         if leave_allowed?
           handle_route_change
-        elsif (guarded_path = @current_path)
+        elsif (guarded_path = current_location)
           # Local binding: the type checker does not narrow ivars
           # through elsif.
           JS.global.history.pushState(JS::Bridge.to_js({}), '', guarded_path)
@@ -173,11 +194,25 @@ module Funicular
       path.empty? ? '/' : path
     end
 
+    # The query of the location with its "?", "" when there is none.
+    def current_location_search
+      search = JS.global.location[:search].to_s
+      search == "?" ? "" : search
+    end
+
     private
+
+    # The params of a page: the query, then the values of the path. A
+    # path value wins over a query value of the same name, as in Rails.
+    def params_with_query(params, search)
+      return params if search.empty?
+      Funicular::Query.parse(search).merge(params)
+    end
 
     # Handle route change
     def handle_route_change
       path = current_location_path
+      search = current_location_search
 
       # Hydration only applies to the very first navigation. Consume the flag
       # here so an unmatched initial route does not leave it set for later.
@@ -192,17 +227,23 @@ module Funicular
         return
       end
       component_class = route[:component]
+      params = params_with_query(params, search)
 
-      # Don't remount if already on this path
-      return if @current_path == path
+      if @current_path == path
+        # Don't remount if already on this path
+        return if @current_search == search
+        # Only the query changed: the page stays and gets the new params.
+        return if update_current_page(route, params, path, search)
+      end
 
-      return render_with_layouts(route, params, path, hydrate_now) unless route[:layouts].empty?
+      return render_with_layouts(route, params, path, hydrate_now, search) unless route[:layouts].empty?
 
       # Unmount current component
       unmount_current_component
 
       # Mount new component
       @current_path = path
+      @current_search = search
       @current_component = component_class.new(params)
       @current_component.runtime = @runtime
       # @type ivar @current_component: Funicular::Component
@@ -226,7 +267,30 @@ module Funicular
       @current_component.mount(@container)
     end
 
-    def render_with_layouts(route, params, path, hydrate_now)
+    # A navigation on the same path with another query. A bare page keeps
+    # its instance: it takes the params as its props and renders (one
+    # round of patch, so component_will_update and component_updated
+    # run). Under layouts the root renders with the new location, and
+    # outlet keeps the page (see Component#outlet). False when no page
+    # is mounted to update: the caller mounts one.
+    def update_current_page(route, params, path, search)
+      unless route[:layouts].empty?
+        layout_root = @layout_root
+        return false unless layout_root && layout_root.mounted
+        render_with_layouts(route, params, path, false, search)
+        return true
+      end
+
+      page = @current_component
+      return false unless page && page.mounted
+      @current_search = search
+      page.props = params
+      no_state_change = {} #: Hash[Symbol, untyped]
+      page.patch(no_state_change)
+      true
+    end
+
+    def render_with_layouts(route, params, path, hydrate_now, search = "")
       if hydrate_now && Funicular.first_element_child(@container)
         puts '[Funicular] Layouts do not support hydration; rendering fresh.'
         @container[:innerHTML] = ''
@@ -235,20 +299,22 @@ module Funicular
       layouts = route[:layouts]
       layout_root = @layout_root
       # Reuse the mounted chain only under the same outermost layout, and
-      # only when that root is not mid-render: Component#patch drops nested
-      # calls, so a page that navigates from component_mounted during a
-      # re-render would otherwise change the URL and leave the old page in
-      # the DOM. Remounting the chain matches what bare routes do.
+      # only when that root is not mid-render. A page that navigates from
+      # component_mounted does so after the root's render (updating? is
+      # false in the hooks), so it takes the patch below. A navigation
+      # from inside the render itself remounts the chain, which matches
+      # what bare routes do.
       reusable = layout_root && layout_root.mounted && !layout_root.updating? &&
                  @current_layouts.first == layouts.first
       unmount_current_component unless reusable
 
       @current_path = path
+      @current_search = search
       @current_route = [route[:component], params]
       @current_layouts = layouts
 
       if layout_root && reusable
-        layout_root.patch(__route__: path)
+        layout_root.patch(__route__: "#{path}#{search}")
       else
         layout_root = layouts.first.new
         layout_root.runtime = @runtime
@@ -277,6 +343,7 @@ module Funicular
       @current_layouts = []
       @current_route = nil
       @current_path = nil
+      @current_search = ""
     end
 
     private
@@ -312,16 +379,24 @@ module Funicular
 
       # Define the helper method
       if param_names.empty?
-        # No parameters - return static path
+        # No parameters - return static path. A Hash becomes the query:
+        # drawings_path(open: 2) -> "/drawings?open=2".
         @url_helpers.module_eval do
-          define_method(helper_method_name) do
-            path_pattern
+          define_method(helper_method_name) do |query = nil|
+            Funicular::Query.append(path_pattern, query)
           end
         end
       else
         # With parameters
         @url_helpers.module_eval do
           define_method(helper_method_name) do |*args|
+            # A Hash after the path values becomes the query:
+            # drawing_path(1, tab: "bom") -> "/drawings/1?tab=bom".
+            query = nil
+            if args.length == param_names.length + 1 && args.last.is_a?(Hash)
+              query = args.last
+              args = args[0, param_names.length] || []
+            end
             # Handle model objects with id method
             if args.length == 1 && args[0].respond_to?(:id) && param_names.length == 1
               args = [args[0].id]
@@ -333,7 +408,7 @@ module Funicular
             param_names.each_with_index do |param, idx|
               result = result.sub(":#{param}", args[idx].to_s)
             end
-            result
+            Funicular::Query.append(result, query)
           end
         end
       end

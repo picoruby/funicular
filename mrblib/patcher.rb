@@ -66,7 +66,7 @@ module Funicular
             end
 
             # Call component_updated on the child instance
-            instance.component_updated if instance.respond_to?(:component_updated)
+            instance.call_component_updated
           when :update_props
             # Update component props - element is the component's DOM element
             # The component instance needs to be retrieved and updated
@@ -226,6 +226,7 @@ module Funicular
 
           # Skip event handlers (handled by bind_events)
           next if VDOM.event_attribute?(normalized_key)
+          next if VDOM.behavior_prop?(key_str)
 
           # Skip updating value for focused input/textarea elements
           if key_str == "value"
@@ -289,7 +290,12 @@ module Funicular
           @doc.createTextNode(vnode.content.dup)
         when :element
           raise "Expected Element vnode" unless vnode.is_a?(Element)
-          element = @doc.createElement(vnode.tag)
+          element = if vnode.namespace == :svg
+            # No signature in picoruby-wasm: JS::Object#method_missing calls it.
+            @doc.createElementNS(SVG_NAMESPACE, vnode.tag) # steep:ignore NoMethod
+          else
+            @doc.createElement(vnode.tag)
+          end
           props = vnode.props
           keys = props.keys
           ki = 0
@@ -300,6 +306,7 @@ module Funicular
             key_str = key.to_s
             normalized_key = key_str.downcase
             next if VDOM.event_attribute?(normalized_key)
+            next if VDOM.behavior_prop?(key_str)
             if VDOM.blocked_attribute?(normalized_key, value)
               puts "[WARN] Funicular: Blocked potentially malicious value for attribute '#{key_str}'."
               next

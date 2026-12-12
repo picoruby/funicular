@@ -29,6 +29,180 @@ class DSLTest < Picotest::Test
     assert_equal(2, vnode.children[1].children.size)
   end
 
+  def test_text_and_structure_tags_build_elements
+    klass = Class.new(Funicular::Component) do
+      def render
+        div do
+          strong { "s" }
+          # A local variable named i: with a block, i is still the tag.
+          ["x"].each_with_index do |item, i|
+            i(class: "n#{i}") { item }
+            i { item }
+          end
+          dl do
+            dt { "term" }
+            dd { "definition" }
+          end
+          figure do
+            figcaption { "caption" }
+          end
+        end
+      end
+    end
+
+    vnode = klass.new.build_vdom
+
+    assert_equal(["strong", "i", "i", "dl", "figure"], vnode.children.map { |c| c.tag })
+    assert_equal("n0", vnode.children[1].props[:class])
+    assert_equal(["dt", "dd"], vnode.children[3].children.map { |c| c.tag })
+  end
+
+  # ---- SVG ----
+
+  def test_svg_builder_makes_elements_of_the_svg_namespace
+    klass = Class.new(Funicular::Component) do
+      def render
+        div do
+          svg(viewBox: "0 0 10 10") do |s|
+            s.rect(x: 1, y: 2)
+            s.g(class: "bars") do
+              s.text(x: 0) { "label" }
+              s.a(href: "/x") { s.circle(r: 3) }
+            end
+            s.tag(:linearGradient, id: "grad")
+          end
+          a(href: "/y") { "html link" }
+        end
+      end
+    end
+
+    root = klass.new.build_vdom
+    svg = root.children[0]
+    assert_equal(nil, root.namespace)
+    assert_equal("svg", svg.tag)
+    assert_equal(:svg, svg.namespace)
+    assert_equal("0 0 10 10", svg.props[:viewBox])
+    assert_equal(["rect", "g", "linearGradient"], svg.children.map { |c| c.tag })
+    assert_equal([:svg, :svg, :svg], svg.children.map { |c| c.namespace })
+    group = svg.children[1]
+    assert_equal(["text", "a"], group.children.map { |c| c.tag })
+    assert_equal([:svg, :svg], group.children.map { |c| c.namespace })
+    assert_equal(:svg, group.children[1].children[0].namespace)
+    # The same tag name outside the svg block is an HTML element.
+    assert_equal("a", root.children[1].tag)
+    assert_equal(nil, root.children[1].namespace)
+  end
+
+  def test_block_of_an_svg_element_takes_the_builder
+    klass = Class.new(Funicular::Component) do
+      def render
+        svg do |s|
+          s.g { |g| g.rect(x: 1) }
+        end
+      end
+    end
+
+    rect = klass.new.build_vdom.children[0].children[0]
+    assert_equal("rect", rect.tag)
+    assert_equal(:svg, rect.namespace)
+  end
+
+  def test_html_in_foreign_object_uses_the_html_tags
+    klass = Class.new(Funicular::Component) do
+      def render
+        svg do |s|
+          s.foreignObject(width: 50) do
+            div { span { "html" } }
+          end
+        end
+      end
+    end
+
+    foreign = klass.new.build_vdom.children[0]
+    assert_equal(:svg, foreign.namespace)
+    assert_equal("div", foreign.children[0].tag)
+    assert_equal(nil, foreign.children[0].namespace)
+  end
+
+  def test_svg_tag_makes_the_root_of_a_component
+    klass = Class.new(Funicular::Component) do
+      def render
+        svg_tag(:g, class: "bar") do |s|
+          s.rect(width: props[:width])
+        end
+      end
+    end
+
+    root = klass.new(width: 7).build_vdom
+    assert_equal("g", root.tag)
+    assert_equal(:svg, root.namespace)
+    assert_equal(:svg, root.children[0].namespace)
+    assert_equal(7, root.children[0].props[:width])
+  end
+
+  def test_tag_svg_raises_and_names_the_svg_helper
+    klass = Class.new(Funicular::Component) do
+      def render
+        tag(:svg) { "x" }
+      end
+    end
+
+    error = nil
+    begin
+      klass.new.build_vdom
+    rescue ArgumentError => e
+      error = e
+    end
+    assert_equal(ArgumentError, error.class)
+    assert_equal(true, error.message.include?("svg(props) { |s| ... }"))
+  end
+
+  def test_html_tag_directly_in_an_svg_element_raises
+    klass = Class.new(Funicular::Component) do
+      def render
+        svg do |s|
+          tag(:rect, x: 1)
+        end
+      end
+    end
+
+    error = nil
+    begin
+      klass.new.build_vdom
+    rescue ArgumentError => e
+      error = e
+    end
+    assert_equal(ArgumentError, error.class)
+    assert_equal(true, error.message.include?("s.rect"))
+  end
+
+  def test_svg_builder_takes_a_hash_only
+    klass = Class.new(Funicular::Component) do
+      def render
+        svg do |s|
+          s.text("label")
+        end
+      end
+    end
+
+    error = nil
+    begin
+      klass.new.build_vdom
+    rescue ArgumentError => e
+      error = e
+    end
+    assert_equal(ArgumentError, error.class)
+    assert_equal(true, error.message.include?("s.text"))
+  end
+
+  def test_svg_namespace_is_part_of_element_equality
+    html = Funicular::VDOM::Element.new("a", {}, [])
+    svg = Funicular::VDOM::Element.new("a", {}, [], :svg)
+    assert_equal(false, html == svg)
+    patches = Funicular::VDOM::Differ.diff(html, svg)
+    assert_equal(:replace, patches[0].op)
+  end
+
   def test_defining_reserved_tag_name_raises_at_class_definition
     assert_raise(Funicular::DSLCollisionError) do
       Class.new(Funicular::Component) do

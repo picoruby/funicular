@@ -59,6 +59,108 @@ class CompilerTest < Minitest::Test
     assert_equal [], Funicular::Compiler.source_files("/no/such/dir")
   end
 
+  # --- a file comes after the files its class bodies need --------------
+
+  # Writes +sources+ (path under app/funicular => source) and gives the
+  # ordered paths and the circles, both without the directory.
+  def ordered_sources(sources)
+    Dir.mktmpdir do |dir|
+      sources.each do |path, source|
+        FileUtils.mkdir_p(File.dirname(File.join(dir, path)))
+        File.write(File.join(dir, path), source)
+      end
+      strip = ->(file) { file.sub("#{dir}/", "") }
+      files = Funicular::Compiler.source_files(dir).map(&strip)
+      cycles = Funicular::Compiler.source_file_cycles(dir).map { |cycle| cycle.map(&strip) }
+      return [files, cycles]
+    end
+  end
+
+  def test_a_superclass_in_a_later_directory_loads_first
+    files, cycles = ordered_sources(
+      "components/docs/panel.rb" => "class Panel < RequestPanel\nend\n",
+      "components/requests/request_panel.rb" => "class RequestPanel < Funicular::Component\nend\n",
+      "components/app.rb" => "class App < Funicular::Component\nend\n"
+    )
+
+    assert_equal(
+      ["components/app.rb", "components/requests/request_panel.rb", "components/docs/panel.rb"],
+      files
+    )
+    assert_equal [], cycles
+  end
+
+  def test_an_order_that_loads_today_does_not_change
+    files, = ordered_sources(
+      "components/a_base.rb" => "class ABase < Funicular::Component\nend\n",
+      "components/b_child.rb" => "class BChild < ABase\n  def render\n    component(ZLast)\n  end\nend\n",
+      "components/z_last.rb" => "class ZLast < ABase\nend\n"
+    )
+
+    assert_equal ["components/a_base.rb", "components/b_child.rb", "components/z_last.rb"], files
+  end
+
+  def test_an_included_module_loads_first
+    files, = ordered_sources(
+      "components/a_list.rb" => "class AList < Funicular::Component\n  include Sortable\n  extend ::Named\nend\n",
+      "components/concerns/named.rb" => "module Named\nend\n",
+      "components/concerns/sortable.rb" => "module Sortable\nend\n"
+    )
+
+    assert_equal(
+      ["components/concerns/named.rb", "components/concerns/sortable.rb", "components/a_list.rb"],
+      files
+    )
+  end
+
+  def test_a_name_is_read_in_its_scopes_from_the_inside
+    files, = ordered_sources(
+      "components/docs/panel.rb" => "module Docs\n  class Panel < Base\n  end\nend\n",
+      "components/docs/z_base.rb" => "module Docs\n  class Base < Funicular::Component\n  end\nend\n",
+      "components/base.rb" => "class Base < Funicular::Component\nend\n"
+    )
+
+    assert_equal ["components/base.rb", "components/docs/z_base.rb", "components/docs/panel.rb"], files
+  end
+
+  def test_a_chain_of_superclasses_loads_from_the_root
+    files, = ordered_sources(
+      "models/a.rb" => "class A < B\nend\n",
+      "models/b.rb" => "class B < C\nend\n",
+      "models/c.rb" => "class C < Funicular::Model\nend\n"
+    )
+
+    assert_equal ["models/c.rb", "models/b.rb", "models/a.rb"], files
+  end
+
+  def test_the_groups_stay_apart
+    files, = ordered_sources(
+      "models/post.rb" => "class Post < Shared\nend\n",
+      "components/shared.rb" => "class Shared < Funicular::Component\nend\n"
+    )
+
+    assert_equal ["models/post.rb", "components/shared.rb"], files
+  end
+
+  def test_files_that_need_each_other_are_a_circle
+    files, cycles = ordered_sources(
+      "components/a.rb" => "class A < B\nend\nclass C < Funicular::Component\nend\n",
+      "components/b.rb" => "class B < C\nend\n"
+    )
+
+    assert_equal ["components/a.rb", "components/b.rb"], files.sort
+    assert_equal [["components/a.rb", "components/b.rb"]], cycles
+  end
+
+  def test_a_file_with_a_syntax_error_keeps_its_place
+    files, = ordered_sources(
+      "components/a.rb" => "class A < B\n",
+      "components/b.rb" => "class B < Funicular::Component\nend\n"
+    )
+
+    assert_equal ["components/a.rb", "components/b.rb"], files
+  end
+
   # --- node executable lookup ------------------------------------------
 
   def test_node_command_prefers_node_env_var
@@ -128,6 +230,90 @@ class CompilerTest < Minitest::Test
       compiler = make_compiler(source_dir: dir, output_file: File.join(dir, "out.mrb"))
       error = assert_raises(RuntimeError) { compiler.send(:gather_source_files) }
       assert_includes error.message, "No Ruby files found"
+    end
+  end
+
+  # --- built-in name collisions ----------------------------------------
+
+  BUILTINS = {
+    "Task" => ["class", "Object"],
+    "File" => ["class", "IO"],
+    "Machine" => ["module", nil]
+  }.freeze
+
+  def collisions_in(source)
+    Dir.mktmpdir do |dir|
+      file = File.join(dir, "a.rb")
+      File.write(file, source)
+      Funicular::Compiler.builtin_collisions([file], BUILTINS).map { |m| m.sub("#{dir}/", "") }
+    end
+  end
+
+  def test_builtin_constants_reads_the_vendored_list
+    table = Funicular::Compiler.builtin_constants
+    skip "no vendored list in this checkout" if table.empty?
+
+    assert_equal ["class", "Object"], table["Task"]
+    assert_equal ["class", "IO"], table["File"]
+    assert_equal "module", table["Kernel"].first
+    assert_equal ["class", nil], table["BasicObject"]
+  end
+
+  def test_builtin_constants_is_empty_without_the_list
+    assert_empty Funicular::Compiler.builtin_constants("/does/not/exist")
+  end
+
+  def test_class_with_a_builtin_name_and_another_superclass_is_a_collision
+    problems = collisions_in("# a model\nclass Task < Funicular::Model\nend\n")
+
+    assert_equal 1, problems.size
+    assert_includes problems.first, "a.rb:2: class Task < Funicular::Model"
+    assert_includes problems.first, "superclass Object"
+  end
+
+  def test_kind_mismatch_is_a_collision
+    assert_includes collisions_in("module Task\nend\n").first, "built-in class"
+    assert_includes collisions_in("class Machine\nend\n").first, "built-in module"
+  end
+
+  def test_opening_a_builtin_again_is_not_a_collision
+    assert_empty collisions_in("class Task\nend\n")
+    assert_empty collisions_in("class Task < Object\nend\n")
+    assert_empty collisions_in("class ::File < ::IO\nend\n")
+    assert_empty collisions_in("module Machine\nend\n")
+  end
+
+  def test_other_names_and_nested_definitions_are_not_collisions
+    assert_empty collisions_in("class TaskItem < Funicular::Model\nend\n")
+    assert_empty collisions_in("module MyApp\n  class Task < Funicular::Model\n  end\nend\n")
+    assert_empty collisions_in("class MyApp::Task < Funicular::Model\nend\n")
+  end
+
+  def test_file_with_a_syntax_error_is_left_to_mrbc
+    assert_empty collisions_in("class Task < Funicular::Model\n")
+  end
+
+  def test_check_raises_with_every_collision_and_the_way_out
+    Rails.reset_stub!
+    Rails.env_name = "test"
+    Dir.mktmpdir do |dir|
+      FileUtils.mkdir_p(File.join(dir, "models"))
+      File.write(File.join(dir, "models", "task.rb"), "class Task < Funicular::Model\nend\n")
+      File.write(File.join(dir, "models", "thread.rb"), "class Thread < Funicular::Model\nend\n")
+      compiler = make_compiler(source_dir: dir, output_file: File.join(dir, "build", "app.mrb"))
+      compiler.send(:gather_source_files)
+      skip "no vendored list in this checkout" if Funicular::Compiler.builtin_constants.empty?
+
+      error = assert_raises(Funicular::Compiler::BuiltinCollisionError) do
+        compiler.send(:check_builtin_collisions!)
+      end
+      assert_includes error.message, "models/task.rb:1: class Task < Funicular::Model"
+      assert_includes error.message, "models/thread.rb:1: class Thread < Funicular::Model"
+      assert_includes error.message, "table_name"
+      # The temp file of gather_source_files does not stay behind.
+      refute File.exist?(compiler.instance_variable_get(:@env_file))
+    ensure
+      Rails.reset_stub!
     end
   end
 

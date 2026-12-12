@@ -13,6 +13,7 @@ module Funicular
       private def self.diff_component: (VDOM::Component old_node, VDOM::Component new_node) -> Array[patch_t]
 
       private def self.props_changed_excluding_procs?: (Hash[Symbol, untyped] old_props, Hash[Symbol, untyped] new_props) -> bool
+      private def self.proc_props_changed?: (Hash[Symbol, untyped] old_props, Hash[Symbol, untyped] new_props) -> bool
     end
   end
 end

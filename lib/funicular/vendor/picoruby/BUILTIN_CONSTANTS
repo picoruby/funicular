@@ -1,0 +1,90 @@
+class ArgumentError StandardError
+class Array Object
+class Base16 Object
+class Base64 Object
+class BasicObject
+module Benchmark
+class Binding Object
+module CRC
+class Class Module
+module Comparable
+module DFU
+class Data Object
+class Dir Object
+class ENVClass Object
+class EOFError IOError
+module Encoding
+module Enumerable
+class Enumerator Object
+class Exception Object
+class FalseClass Object
+class Fiber Object
+class FiberError StandardError
+class File IO
+module FileTest
+class Fixnum Numeric
+class Float Numeric
+class FloatDomainError RangeError
+class FrozenError RuntimeError
+module Funicular
+module GC
+class Hash Object
+class IO Object
+class IOError StandardError
+class IndexError StandardError
+module IndexedDB
+class Integer Numeric
+class Interrupt SignalException
+module JS
+module JSON
+module JWT
+module Kernel
+class KeyError IndexError
+class LoadError StandardError
+class LocalJumpError StandardError
+module MIDIBASE
+module Machine
+module Marshal
+class MatchData Object
+module Math
+module MbedTLS
+class Method Object
+class Module Object
+class NameError StandardError
+class NilClass Object
+class NoMatchingPatternError StandardError
+class NoMemoryError Exception
+class NoMethodError NameError
+class NotImplementedError ScriptError
+class Numeric Object
+class Object BasicObject
+module ObjectSpace
+module PicoModem
+class PicoRubyVM Object
+class Proc Object
+class Random Object
+class Range Object
+class RangeError StandardError
+class Regexp Object
+class RegexpError StandardError
+class RuntimeError StandardError
+class SQLite3 Object
+class Sandbox Object
+class ScriptError Exception
+module Signal
+class SignalException Exception
+class StandardError Exception
+class StopIteration IndexError
+class String Object
+class Symbol Object
+class SyntaxError ScriptError
+class SystemStackError Exception
+class Task Object
+class Thread Object
+class Time Object
+class TrueClass Object
+class TypeError StandardError
+module URI
+class UnboundMethod Object
+module YAML
+class ZeroDivisionError StandardError

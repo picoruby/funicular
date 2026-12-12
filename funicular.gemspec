@@ -30,10 +30,10 @@ Gem::Specification.new do |spec|
     end
   end
 
-  # Vendored PicoRuby.wasm and mrbc artifacts are populated by
-  # `rake funicular:vendor` (which `rake build` depends on) and are
-  # intentionally not tracked in git. Add them to the gem file list so
-  # they ship with releases.
+  # `rake copy_wasm` (which `rake build` depends on) writes the vendored
+  # PicoRuby.wasm and mrbc artifacts. Git tracks them. Add the files on
+  # disk to the gem file list also, so that a build ships the artifacts
+  # that `rake copy_wasm` wrote a moment ago.
   vendor_root = File.join(__dir__, "lib", "funicular", "vendor")
   if Dir.exist?(vendor_root)
     vendored = Dir.glob(File.join(vendor_root, "**", "*")).reject { |f| File.directory?(f) }
@@ -46,6 +46,9 @@ Gem::Specification.new do |spec|
 
   # Dependencies
   spec.add_dependency "rails", "~> 8.0"
+  # The compiler reads the application sources to order them. Ruby 3.3
+  # and later have prism as a default gem.
+  spec.add_dependency "prism"
 
   # Post-install message
   spec.post_install_message = <<~MSG
