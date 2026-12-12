@@ -197,7 +197,7 @@ module Funicular
           if version.nil? || version.empty?
             raise ArgumentError,
                   "picoruby_include_tag source :cdn requires a version. " \
-                  "Set Funicular.configuration.cdn_version or vendor the wasm artifacts via `rake funicular:vendor`."
+                  "Set Funicular.configuration.cdn_version or vendor the wasm artifacts via `rake copy_wasm`."
           end
           format(CDN_URL_TEMPLATE, version: version)
         elsif (path = LOCAL_PATHS[source])

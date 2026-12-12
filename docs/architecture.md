@@ -449,5 +449,5 @@ picoruby-indexeddb, picoruby-json, and the mruby `*-ext` gems).
 ## Testing
 
 - CRubyGem (Rails integration): `rake test` in this repository.
-- PicoGem runtime: `rake test:gems:picoruby[picoruby-funicular]` in the parent
+- PicoGem runtime: `rake test:gems:wasm[picoruby-funicular]` in the parent
   picoruby repository, where `mrbgems/picoruby-funicular` exists as a submodule.
