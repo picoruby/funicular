@@ -214,10 +214,10 @@ module Funicular
       if response.error?
         # Status and model always; the body's message only when the
         # server actually sent one (an empty or HTML error body has
-        # no error_message).
+        # none).
         message = "schema #{schema_name} (#{model_class.to_s}): " \
                   "HTTP #{response.status}"
-        detail = response.error_message
+        detail = response.__body_error_message
         message = "#{message}: #{detail}" if detail
         errors << Funicular::DB::Error.new(message)
       else

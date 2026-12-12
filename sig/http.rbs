@@ -12,6 +12,7 @@ module Funicular
       def no_store?: () -> bool
       def error?: () -> bool
       def error_message: () -> String?
+      def __body_error_message: () -> String?
       private def error_value?: (untyped value) -> bool
     end
 

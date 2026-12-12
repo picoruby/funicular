@@ -42,8 +42,29 @@ class HttpResponseTest < Picotest::Test
     assert_equal("real", response(200, body).error_message)
   end
 
-  def test_a_status_error_with_an_empty_value_has_no_message
-    assert_equal(true, response(500, { "error" => "" }).error?)
-    assert_nil(response(500, { "error" => "" }).error_message)
+  # An error always has a message.
+  def test_a_status_error_with_no_message_in_the_body_has_the_status
+    assert_equal("HTTP 500", response(500, { "error" => "" }).error_message)
+    assert_equal("HTTP 500", response(500, "<html>We're sorry</html>").error_message)
+    assert_equal("HTTP 404", response(404, nil).error_message)
+    assert_equal("HTTP 403", response(403, {}).error_message)
+    assert_equal("HTTP 502", response(502, { "message" => "bad gateway" }).error_message)
+  end
+
+  def test_a_status_error_with_a_message_in_the_body_keeps_it
+    assert_equal("no such board", response(404, { "error" => "no such board" }).error_message)
+    assert_equal("a, b", response(422, { "errors" => ["a", "b"] }).error_message)
+  end
+
+  def test_no_error_has_no_message
+    assert_nil(response(200, { "id" => 1 }).error_message)
+    assert_nil(response(200, "plain text").error_message)
+    assert_nil(response(204, nil).error_message)
+    assert_nil(response(304, nil).error_message)
+  end
+
+  def test_the_message_of_the_body_alone
+    assert_nil(response(500, "<html></html>").__body_error_message)
+    assert_equal("x", response(500, { "error" => "x" }).__body_error_message)
   end
 end

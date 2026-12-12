@@ -48,8 +48,18 @@ module Funicular
       # ActiveModel::Errors#as_json shape -- a Hash of attribute name
       # to messages. Every shape flattens to one String here; Model
       # keeps the Hash shape as a Funicular::Model::Errors.
-      # nil when the body has no message: no such key, or an empty value.
+      # A response that is an error always has a message: when the body
+      # has none (an HTML error page, an empty body, an empty value), the
+      # message is the status, "HTTP 500". nil when error? is false.
       def error_message
+        message = __body_error_message
+        return message if message
+        error? ? "HTTP #{@status}" : nil
+      end
+
+      # The message of the body alone. nil when the body has none: no
+      # such key, or an empty value.
+      def __body_error_message
         data = @data
         return nil unless data.is_a?(Hash)
         error = data["error"]

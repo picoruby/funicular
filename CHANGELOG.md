@@ -69,8 +69,14 @@
 - `Funicular::HTTP::Response#error?` takes an empty value under `"error"`
   or `"errors"` (`nil`, `false`, `""`, `[]`, `{}`) as no error, and it
   returns `true` or `false`. A 2xx response for a record with
-  `errors: []` was a failure. `error_message` returns `nil` for an empty
-  value.
+  `errors: []` was a failure.
+- `Funicular::HTTP::Response#error_message` always returns a message when
+  `error?` is true. For an error status with no message in the body (an
+  HTML error page, an empty body, an empty value) it returns the status,
+  `"HTTP 500"`. It returned `nil`, so the block of a Model call received
+  `(nil, nil)`: a block that reads only `error` took the failure as a
+  success. Code that reads `response.error_message || "a text"` now shows
+  `"HTTP 500"` and not the text.
 - The value of a tag's block is a child only when it is a String, a
   number, a VNode or a component class, or an Array of those. Any other
   value was drawn as its `to_s` text: the Array that an `each` returns
