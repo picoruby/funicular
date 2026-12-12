@@ -234,6 +234,10 @@
   record) stopped the whole application with `RuntimeError: unreachable`.
   A promise result that the runtime cannot make into a Ruby value now
   raises in the task that waits for it.
+- The bundled PicoRuby runtime starts a task at once when a promise
+  settles or an event arrives. The task waited up to 4 ms for a timer:
+  each `await` and each event handler started that much later. Requests
+  that run one after another are about 3 ms faster each.
 - A 304 was answered with a value that its path did not send. The rows
   that answer a 304 are shared, and the response of another path, of a
   `create` or of an `update` wrote the same row. A write that replaces a
