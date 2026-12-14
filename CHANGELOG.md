@@ -291,6 +291,13 @@
 - The `data-event-listeners` debug attribute goes away with the handlers.
   An element that had an event handler kept the attribute after a render
   that bound none.
+- `rake funicular:compile` no longer stops with `Stack overflow detected`
+  on an application of a few hundred files. The loader of mrbc copies every
+  argument onto a 64 KB stack, and the compiler gave it the absolute path
+  of each file. The compiler runs mrbc in the root of the application (the
+  source directory outside Rails) and gives it relative paths. The bundled
+  mrbc has an 8 MB stack. In a debug build, the file names in a backtrace
+  are relative for the same reason (`app/funicular/components/a.rb`).
 
 ### Removed
 
