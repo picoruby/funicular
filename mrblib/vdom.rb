@@ -267,9 +267,16 @@ module Funicular
     end
 
     class Renderer
-      def initialize(doc = nil, runtime = nil)
+      # outer_boundary: the ErrorBoundary around the place this renderer
+      # draws into, when the boundary itself is not drawn in this pass (a
+      # patch inside the boundary). The new components get it as their
+      # boundary. It is not on the stack: its DOM is in the document, so
+      # it shows its fallback there (ErrorBoundary#show_error), not as
+      # the result of this pass.
+      def initialize(doc = nil, runtime = nil, outer_boundary = nil)
         @doc = doc || JS.document
         @runtime = runtime
+        @outer_boundary = outer_boundary
         @error_boundary_stack = []
       end
 
@@ -379,6 +386,7 @@ module Funicular
         instance = component_vnode.component_class.new(component_vnode.props)
         instance.runtime = component_vnode.runtime || @runtime || Funicular::Runtime.new
         instance.children = component_vnode.children
+        instance.error_boundary = current_error_boundary || @outer_boundary
         component_vnode.instance = instance
 
         is_error_boundary = instance.is_a?(Funicular::ErrorBoundary)
@@ -427,6 +435,9 @@ module Funicular
               props: component_vnode.props
             }
 
+            # The console has the exception also when a boundary takes it.
+            Funicular.report_component_error(component_vnode.component_class, "render", e)
+
             # Let the error boundary handle the error
             boundary.catch_error(e, error_info)
 
@@ -442,8 +453,11 @@ module Funicular
 
             fallback_dom
           else
-            # No error boundary to catch this error, let it propagate
+            # No error boundary in this pass, let it propagate. The patch
+            # that made this component hands it to the boundary around
+            # the component, when there is one.
             Funicular.report_component_error(component_vnode.component_class, "render", e)
+            Funicular.note_error_boundary(e, instance.error_boundary) unless Funicular.error_boundary_of(e)
             raise e
           end
         ensure

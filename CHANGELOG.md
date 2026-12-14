@@ -102,6 +102,26 @@
 - The default fallback of `Funicular::ErrorBoundary` shows the class and
   the message of the exception in development only. It showed them in
   every environment.
+- `Funicular::ErrorBoundary` takes more exceptions of the components in
+  its block. It took only an exception of a render that the boundary
+  itself was a part of. It now also takes:
+  - an exception of a render that a `patch` of a component in the block
+    started (the `patch` raised to its caller, and a new component that
+    raised left the DOM changed in part)
+  - an exception of `component_mounted` or `component_updated` of a
+    component in the block
+
+  The boundary puts its fallback in the place of its whole block, and the
+  `patch` returns to its caller. An exception of an event handler, or of
+  a callback that does not render, is not taken.
+- The console gets an exception that an `ErrorBoundary` took, as an error
+  with the same text as without a boundary
+  (`[Funicular] Chart (render) raised ArgumentError: ...`). It got
+  nothing unless `on_error` wrote it.
+- A component in an element that a patch removes or replaces now
+  unmounts: `component_will_unmount` and `component_unmounted` run, and
+  its watches end. The same holds for a component below a component that
+  leaves. Only a component that was itself the removed node unmounted.
 
 ### Added
 

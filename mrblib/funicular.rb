@@ -133,6 +133,20 @@ module Funicular
     report_error("#{component_class} (#{phase})", error)
   end
 
+  # The nearest ErrorBoundary around the component in which +error+ came
+  # up. The renderer notes it for a new component that raised with no
+  # boundary in its own render pass: the patch that made the component
+  # hands the exception to this boundary (Component#hand_to_error_boundary).
+  def self.note_error_boundary(error, boundary)
+    @noted_boundary_error = error
+    @noted_boundary = boundary
+    nil
+  end
+
+  def self.error_boundary_of(error)
+    @noted_boundary_error.equal?(error) ? @noted_boundary : nil
+  end
+
   # "CellPicker (render)": the component and the phase in which +error+
   # came up. nil for an exception that no component reported.
   def self.component_error_place(error)

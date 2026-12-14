@@ -22,6 +22,10 @@ module Funicular
   self.@reported_component_place: String?
 
   def self.component_error_place: (StandardError error) -> String?
+  self.@noted_boundary_error: StandardError?
+  self.@noted_boundary: ErrorBoundary?
+  def self.note_error_boundary: (StandardError error, ErrorBoundary? boundary) -> nil
+  def self.error_boundary_of: (StandardError error) -> ErrorBoundary?
 
   def self.report_error: (String context, StandardError error) -> nil
   def self.report_component_error: (untyped component_class, String phase, StandardError error) -> nil

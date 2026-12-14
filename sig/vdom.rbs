@@ -76,7 +76,9 @@ module Funicular
     class Renderer
       @error_boundary_stack: Array[Funicular::ErrorBoundary]
 
-      def initialize: (?JS::Element? doc, ?Runtime? runtime) -> void
+      @outer_boundary: Funicular::ErrorBoundary?
+
+      def initialize: (?JS::Element? doc, ?Runtime? runtime, ?Funicular::ErrorBoundary? outer_boundary) -> void
       def render: (VDOM::VNode | VDOM::Text | nil vnode, ?JS::Element? parent) -> JS::Object
 
       private def current_error_boundary: () -> ErrorBoundary?

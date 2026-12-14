@@ -1,9 +1,12 @@
 module Funicular
   module VDOM
     class Patcher
-      def initialize(doc = nil, runtime = nil)
+      # boundary: the ErrorBoundary around the component that patches. The
+      # components this patcher makes get it (see Renderer#initialize).
+      def initialize(doc = nil, runtime = nil, boundary = nil)
         @doc = doc || JS.document
         @runtime = runtime
+        @boundary = boundary
       end
 
       def apply(element, patches)
@@ -42,7 +45,7 @@ module Funicular
             old_dom_element = instance.dom_element
 
             # Apply internal patches and get the potentially new root element
-            new_dom_element = Patcher.new(@doc, instance.runtime).apply(old_dom_element, internal_patches)
+            new_dom_element = Patcher.new(@doc, instance.runtime, instance.error_boundary_for_children).apply(old_dom_element, internal_patches)
 
             # Update the instance's reference to its root DOM element if it
             # changed. The new root must also become this apply's return
@@ -66,7 +69,7 @@ module Funicular
             end
 
             # Call component_updated on the child instance
-            instance.call_component_updated
+            instance.run_component_updated
           when :update_props
             # Update component props - element is the component's DOM element
             # The component instance needs to be retrieved and updated
@@ -212,9 +215,21 @@ module Funicular
 
       private
 
+      # The components of a node that leaves the tree: the node itself, or
+      # the ones in an element (at any depth). A component takes its own
+      # subtree with it (Component#leave_tree).
       def unmount_component(vnode)
-        return unless vnode.is_a?(VDOM::Component) && vnode.instance
-        vnode.instance.unmount
+        if vnode.is_a?(VDOM::Component)
+          instance = vnode.instance
+          instance.leave_tree if instance
+        elsif vnode.is_a?(VDOM::Element)
+          children = vnode.children
+          i = 0
+          while i < children.length
+            unmount_component(children[i])
+            i += 1
+          end
+        end
       end
 
       def update_props(element, props_patch)
@@ -351,7 +366,7 @@ module Funicular
           element
         when :component
           raise "Expected Component vnode" unless vnode.is_a?(Component)
-          Renderer.new(@doc, vnode.runtime || @runtime).render(vnode, nil)
+          Renderer.new(@doc, vnode.runtime || @runtime, @boundary).render(vnode, nil)
         else
           raise "Unknown vnode type: #{vnode.type}"
         end

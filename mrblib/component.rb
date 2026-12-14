@@ -62,6 +62,10 @@ module Funicular
     attr_accessor :props, :vdom, :dom_element, :mounted, :runtime, :children, :current_children
     attr_reader :refs
 
+    # The nearest ErrorBoundary around this component, nil when there is
+    # none. The renderer sets it when it makes the instance.
+    attr_accessor :error_boundary
+
     # Opt out of DSL collision detection for the given method names. The
     # shadowed tag remains reachable through tag(:name, ...).
     def self.allow_dsl_override(*names)
@@ -124,6 +128,8 @@ module Funicular
       @refs = {} #: Hash[Symbol, JS::Element]
       @event_listeners = [] #: Array[Integer]
       @mounted = false
+      @error_boundary = nil
+      @discarded = false
       @updating = false
       @pending_patch = nil
       @update_hook_tasks = [] #: Array[Task]
@@ -516,10 +522,83 @@ module Funicular
         @pending_patch = nil
         Funicular.report_component_error(self.class, "update", e)
         component_raised(e) if respond_to?(:component_raised)
-        raise e
+        @updating = false if rendering
+        rendering = false
+        # A boundary around this component shows its fallback, and the
+        # caller of patch (an event handler, a callback) goes on.
+        raise e unless hand_to_error_boundary(e)
       ensure
         @updating = false if rendering
       end
+    end
+
+    # The boundary that components made in this component's render get:
+    # the one around this component. An ErrorBoundary gives itself.
+    def error_boundary_for_children
+      @error_boundary
+    end
+
+    # True when this component left the tree before it was mounted (a
+    # boundary put its fallback in the place of the subtree). The hooks
+    # of such a component do not run.
+    def discarded?
+      @discarded
+    end
+
+    # The patcher calls this for a component that leaves the tree. A
+    # mounted one unmounts. One that never got its component_mounted is
+    # marked, so that the hook loop of an ancestor does not mount it
+    # afterward. The components below it leave with it: only the root of
+    # a mount knows them all (@child_components), and this one may be a
+    # component in the middle of the tree.
+    def leave_tree
+      below = [] #: Array[Funicular::Component]
+      collect_child_components_recursive(@vdom, below) if @vdom
+      if @mounted
+        unmount
+      else
+        @discarded = true
+        cleanup_events
+        cleanup_watches
+      end
+      i = 0
+      while i < below.length
+        below[i].leave_tree
+        i += 1
+      end
+    end
+
+    # Give an exception of this component (its render in a patch, one of
+    # its hooks) to the boundary around it. True when the boundary took
+    # it: the fallback is in the place of the subtree. False when there
+    # is no boundary, or when the boundary failed too: the caller raises.
+    def hand_to_error_boundary(error)
+      boundary = Funicular.error_boundary_of(error) || @error_boundary
+      return false unless boundary
+      boundary.show_error(error, { component_class: self.class.to_s, props: @props })
+    rescue => boundary_error
+      Funicular.report_error("the ErrorBoundary around #{self.class}", boundary_error)
+      false
+    end
+
+    # component_mounted of this component, called by the component that
+    # mounted it. An exception goes to the boundary around this component.
+    def run_component_mounted
+      return unless respond_to?(:component_mounted)
+      begin
+        component_mounted
+      rescue => e
+        Funicular.report_component_error(self.class, "mount", e)
+        raise e unless hand_to_error_boundary(e)
+      end
+    end
+
+    # component_updated of this component, with the same rule.
+    def run_component_updated
+      call_component_updated
+    rescue => e
+      Funicular.report_component_error(self.class, "update", e)
+      raise e unless hand_to_error_boundary(e)
     end
 
     # Mount component to a DOM container
@@ -531,7 +610,7 @@ module Funicular
 
         @container = container
         new_vdom = build_vdom
-        @dom_element = VDOM::Renderer.new(nil, @runtime).render(new_vdom)
+        @dom_element = VDOM::Renderer.new(nil, @runtime, error_boundary_for_children).render(new_vdom)
         bind_events(@dom_element, new_vdom)
         collect_refs(@dom_element, new_vdom)
         collect_child_components(new_vdom)
@@ -544,8 +623,10 @@ module Funicular
 
         # Mark child components as mounted and call their lifecycle hooks
         @child_components.each do |child|
+          # A boundary took this child out with its fallback.
+          next if child.discarded?
           child.mounted = true
-          child.component_mounted if child.respond_to?(:component_mounted)
+          child.run_component_mounted
         end
 
         component_mounted if respond_to?(:component_mounted)
@@ -609,9 +690,10 @@ module Funicular
         load_suspense_data if self.class.suspense_definitions.any?
 
         @child_components.each do |child|
+          next if child.discarded?
           unless child.mounted
             child.mounted = true
-            child.component_mounted if child.respond_to?(:component_mounted)
+            child.run_component_mounted
           end
         end
 
@@ -1118,7 +1200,7 @@ module Funicular
       cleanup_events
 
       unless patches.empty?
-        new_dom_element = VDOM::Patcher.new(nil, @runtime).apply(@dom_element, patches)
+        new_dom_element = VDOM::Patcher.new(nil, @runtime, error_boundary_for_children).apply(@dom_element, patches)
         # apply returns JS::Object (it must accept text-node patches), but
         # the component's root is always an Element. Narrow to JS::Element.
         @dom_element = new_dom_element if new_dom_element.is_a?(JS::Element)
@@ -1141,9 +1223,10 @@ module Funicular
         child = children[i]
         i += 1
         next if child.mounted
+        next if child.discarded?
         next unless children.equal?(@child_components) || child_component?(child)
         child.mounted = true
-        child.component_mounted if child.respond_to?(:component_mounted)
+        child.run_component_mounted
       end
     end
 
@@ -1208,7 +1291,7 @@ module Funicular
       @update_hook_tasks << task
       begin
         notify_mounted_children
-        call_component_updated if @mounted
+        run_component_updated if @mounted
       ensure
         tasks = @update_hook_tasks
         i = 0
@@ -1284,7 +1367,7 @@ module Funicular
     # appendChild: the stale node already has a place in the document, so we
     # replaceChild instead.
     def full_render_fallback(new_vdom, server_dom)
-      fresh = VDOM::Renderer.new(nil, @runtime).render(new_vdom)
+      fresh = VDOM::Renderer.new(nil, @runtime, error_boundary_for_children).render(new_vdom)
       parent = server_dom.parentNode
       parent.replaceChild(fresh, server_dom) if parent
       bind_events(fresh, new_vdom)
@@ -1321,6 +1404,7 @@ module Funicular
         if child.is_a?(VDOM::Component)
           instance = child.component_class.new(child.props)
           instance.runtime = child.runtime || @runtime
+          instance.error_boundary = error_boundary_for_children
           instance.children = child.children
           child.instance = instance
           instance.hydrate(child_dom)

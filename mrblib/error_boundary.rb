@@ -56,6 +56,33 @@ module Funicular
       true # Indicate error was handled
     end
 
+    # The components in the block of this boundary get this boundary.
+    def error_boundary_for_children
+      self
+    end
+
+    # Show the fallback for an exception that came up after the first
+    # render of this boundary: a component below it rendered in a patch
+    # of its own, or one of its hooks (component_mounted,
+    # component_updated) raised. The boundary is in the document, so it
+    # renders in place: its subtree leaves, the fallback comes.
+    #
+    # True when the fallback is there. The component that raised does not
+    # raise to its caller then (Component#hand_to_error_boundary).
+    def show_error(error, error_info = nil)
+      return false unless @dom_element && @vdom
+      catch_error(error, error_info)
+      was_updating = @updating
+      @updating = true
+      begin
+        render_update
+      ensure
+        @updating = was_updating
+      end
+      notify_mounted_children
+      true
+    end
+
     # Reset the error boundary to try rendering children again
     def reset
       begin

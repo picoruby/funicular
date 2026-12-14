@@ -36,6 +36,7 @@ module Funicular
     attr_accessor dom_element: JS::Object
     attr_accessor mounted: bool
     attr_accessor runtime: Runtime
+    attr_accessor error_boundary: ErrorBoundary?
     attr_accessor children: Array[VDOM::child_t]
     attr_accessor current_children: Array[VDOM::child_t]?
     # the callback ids addEventListener answered, removed on cleanup
@@ -126,6 +127,12 @@ module Funicular
     def component_will_update: () -> void
     def component_updated: (?Hash[Symbol, untyped] prev_props, ?Hash[Symbol, untyped] prev_state) -> void
     def call_component_updated: () -> void
+    def error_boundary_for_children: () -> ErrorBoundary?
+    def discarded?: () -> bool
+    def leave_tree: () -> void
+    def hand_to_error_boundary: (StandardError error) -> bool
+    def run_component_mounted: () -> void
+    def run_component_updated: () -> void
     def component_will_unmount: () -> void
     def component_unmounted: () -> void
     def component_raised: (Exception e) -> void

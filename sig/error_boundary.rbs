@@ -4,6 +4,8 @@ module Funicular
 
     def initialize_state: () -> Hash[Symbol, untyped]
     def catch_error: (Exception error, ?Hash[Symbol, untyped]? error_info) -> bool
+    def error_boundary_for_children: () -> ErrorBoundary
+    def show_error: (StandardError error, ?Hash[Symbol, untyped]? error_info) -> bool
     def reset: () -> void
     def render: () -> (VDOM::VNode | String | Integer | Float | Array[untyped] | nil)
 

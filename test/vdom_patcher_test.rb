@@ -482,6 +482,8 @@ class VDOMPatcherTest < Picotest::Test
     def cleanup_events; end
     def bind_events(_element, _vdom); end
     def call_component_updated; end
+    def run_component_updated; end
+    def error_boundary_for_children; end
   end
 
   def test_update_and_rebind_returns_replaced_root

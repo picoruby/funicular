@@ -816,6 +816,233 @@ class ComponentPatchTest < Picotest::Test
     Funicular.env = nil
   end
 
+  # --- what an ErrorBoundary takes after its first render ----------------
+
+  def define_boundary_components
+    define_error_page_components
+    return if Object.const_defined?(:EbInner)
+
+    # Renders from its own state: a patch of this component is a render
+    # of neither its parent nor the boundary.
+    Object.const_set(:EbInner, Class.new(Funicular::Component))
+    EbInner.class_eval do
+      def initialize_state
+        { mode: "ok" }
+      end
+
+      def component_mounted
+        $eb_log << :inner_mounted
+      end
+
+      def component_updated
+        raise "updated broken" if state[:mode] == "updated"
+      end
+
+      def render
+        raise "inner broken" if state[:mode] == "raise"
+        div do
+          span(id: "eb-inner") { "inner #{state[:mode]}" }
+          component(CptBroken) if state[:mode] == "grandchild"
+          component(EbMountBroken) if state[:mode] == "mounted"
+        end
+      end
+    end
+
+    Object.const_set(:EbMountBroken, Class.new(Funicular::Component))
+    EbMountBroken.class_eval do
+      def component_mounted
+        raise "mounted broken"
+      end
+
+      def render
+        div(id: "eb-mount-broken") { "mount child" }
+      end
+    end
+
+    # A boundary around two components. on_error keeps what it gets.
+    Object.const_set(:EbHolder, Class.new(Funicular::Component))
+    EbHolder.class_eval do
+      def render
+        div do
+          h1(id: "eb-top") { "top" }
+          component(Funicular::ErrorBoundary, on_error: ->(error, info) { $eb_log << [error.message, info[:component_class]] }) do
+            div do
+              component(EbMountBroken) if props[:first_broken]
+              component(EbInner)
+            end
+          end
+        end
+      end
+    end
+  end
+
+  # The EbInner of a mounted EbHolder.
+  def inner_of(holder)
+    found = [] #: Array[Funicular::Component]
+    holder.send(:collect_child_components_recursive, holder.vdom, found)
+    found.find { |c| c.is_a?(EbInner) }
+  end
+
+  def boundary_of(holder)
+    found = [] #: Array[Funicular::Component]
+    holder.send(:collect_child_components_recursive, holder.vdom, found)
+    found.find { |c| c.is_a?(Funicular::ErrorBoundary) }
+  end
+
+  def with_boundary(props = {})
+    define_boundary_components
+    $eb_log = []
+    Funicular.env = "development"
+    holder = nil
+    lines, raised = stderr_of { holder = mount(EbHolder, props) }
+    result = stderr_of { yield holder } if block_given?
+    [holder, lines, raised, result]
+  ensure
+    Funicular.env = nil
+  end
+
+  def element?(id)
+    JS.global.eval("document.getElementById('#{id}') ? 1 : 0").to_i == 1
+  end
+
+  def test_a_boundary_takes_the_render_of_a_patch_below_it
+    _holder, _, _, result = with_boundary do |holder|
+      inner_of(holder).patch(mode: "raise")
+    end
+    lines, raised = result
+    # The caller of patch goes on.
+    assert_equal(nil, raised)
+    assert_equal(["[Funicular] EbInner (update) raised RuntimeError: inner broken"], lines)
+    assert_equal("top", text_of("eb-top"))
+    assert_equal(false, element?("eb-inner"))
+    text = body_text
+    assert_equal(true, text.include?("Something went wrong"))
+    assert_equal(true, text.include?("RuntimeError: inner broken"))
+    assert_equal(true, $eb_log.include?(["inner broken", "EbInner"]))
+  end
+
+  def test_a_boundary_takes_a_new_component_of_a_patch_below_it
+    _holder, _, _, result = with_boundary do |holder|
+      inner_of(holder).patch(mode: "grandchild")
+    end
+    lines, raised = result
+    assert_equal(nil, raised)
+    assert_equal(["[Funicular] CptBroken (render) raised ArgumentError: no such tag"], lines)
+    # Nothing of the render that stopped in the middle stays.
+    assert_equal(false, element?("eb-inner"))
+    assert_equal(false, body_text.include?("inner grandchild"))
+    assert_equal(true, body_text.include?("ArgumentError: no such tag"))
+  end
+
+  def test_a_boundary_takes_component_mounted_of_a_new_component
+    _holder, _, _, result = with_boundary do |holder|
+      inner_of(holder).patch(mode: "mounted")
+    end
+    lines, raised = result
+    assert_equal(nil, raised)
+    assert_equal(["[Funicular] EbMountBroken (mount) raised RuntimeError: mounted broken"], lines)
+    assert_equal(false, element?("eb-mount-broken"))
+    assert_equal(true, body_text.include?("RuntimeError: mounted broken"))
+  end
+
+  def test_a_boundary_takes_component_updated
+    _holder, _, _, result = with_boundary do |holder|
+      inner_of(holder).patch(mode: "updated")
+    end
+    lines, raised = result
+    assert_equal(nil, raised)
+    assert_equal(["[Funicular] EbInner (update) raised RuntimeError: updated broken"], lines)
+    assert_equal(false, element?("eb-inner"))
+    assert_equal(true, body_text.include?("RuntimeError: updated broken"))
+  end
+
+  def test_a_boundary_takes_component_mounted_of_the_first_mount
+    _holder, lines, raised, = with_boundary(first_broken: true)
+    assert_equal(nil, raised)
+    assert_equal(["[Funicular] EbMountBroken (mount) raised RuntimeError: mounted broken"], lines)
+    assert_equal("top", text_of("eb-top"))
+    assert_equal(false, element?("eb-mount-broken"))
+    assert_equal(true, body_text.include?("RuntimeError: mounted broken"))
+    # The component after it in the boundary left with the subtree: its
+    # component_mounted does not run.
+    assert_equal(false, $eb_log.include?(:inner_mounted))
+    assert_equal(false, element?("eb-inner"))
+  end
+
+  def test_the_console_has_an_exception_that_a_boundary_took_in_its_first_render
+    define_boundary_components
+    unless Object.const_defined?(:CptGuardedDev)
+      Object.const_set(:CptGuardedDev, Class.new(Funicular::Component))
+      CptGuardedDev.class_eval do
+        def render
+          component(Funicular::ErrorBoundary) { component(CptBroken) }
+        end
+      end
+    end
+    lines, raised = stderr_of { mount(CptGuardedDev) }
+    assert_equal(nil, raised)
+    assert_equal(["[Funicular] CptBroken (render) raised ArgumentError: no such tag"], lines)
+  end
+
+  def test_reset_shows_the_children_again_after_a_patch_below_failed
+    holder, = with_boundary do |h|
+      inner_of(h).patch(mode: "raise")
+    end
+    boundary = boundary_of(holder)
+    _lines, raised = stderr_of { boundary.reset }
+    assert_equal(nil, raised)
+    assert_equal("inner ok", text_of("eb-inner"))
+    assert_equal(false, body_text.include?("Something went wrong"))
+  end
+
+  # A component in an element that leaves the tree unmounts, as one that
+  # leaves by itself does.
+  def test_a_component_in_an_element_that_leaves_unmounts
+    $cpt_log = []
+    unless Object.const_defined?(:EbWrapped)
+      Object.const_set(:EbLeaf, Class.new(Funicular::Component))
+      EbLeaf.class_eval do
+        def component_unmounted
+          $cpt_log << :leaf_unmounted
+        end
+
+        def render
+          span(id: "eb-leaf") { "leaf" }
+        end
+      end
+      Object.const_set(:EbWrapped, Class.new(Funicular::Component))
+      EbWrapped.class_eval do
+        def initialize_state
+          { show: true }
+        end
+
+        def render
+          div do
+            if state[:show]
+              div(id: "eb-wrap") { component(EbLeaf) }
+            else
+              p { "gone" }
+            end
+          end
+        end
+      end
+    end
+    component = mount(EbWrapped)
+    assert_equal("leaf", text_of("eb-leaf"))
+    component.patch(show: false)
+    assert_equal(false, element?("eb-leaf"))
+    assert_equal([:leaf_unmounted], $cpt_log)
+  end
+
+  def test_a_patch_below_no_boundary_raises_as_before
+    define_boundary_components
+    $eb_log = []
+    inner = mount(EbInner)
+    lines, raised = stderr_of { inner.patch(mode: "raise") }
+    assert_equal("inner broken", raised ? raised.message : nil)
+    assert_equal(["[Funicular] EbInner (update) raised RuntimeError: inner broken"], lines)
+  end
+
   # The handler runs as a task of its own: give it time to end.
   def click(id)
     JS.global.eval("document.getElementById('#{id}').dispatchEvent(new Event('click'))")
