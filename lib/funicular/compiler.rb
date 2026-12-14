@@ -1,9 +1,21 @@
 # frozen_string_literal: true
 
+require "open3"
 require "pathname"
 require "shellwords"
 
 module Funicular
+  # app.mrb did not compile. +output+ is what mrbc wrote (the syntax
+  # errors with their file and line), "" when mrbc did not run.
+  class CompileError < RuntimeError
+    attr_reader :output
+
+    def initialize(message, output = "")
+      super(message)
+      @output = output.to_s
+    end
+  end
+
   class Compiler
     class NodeNotFoundError < StandardError; end
     class MrbcMissingError < StandardError; end
@@ -428,10 +440,19 @@ module Funicular
       log "  Debug mode: #{debug_mode}"
       log "  Files: #{all_files.size} files"
 
-      result = system(*argv, chdir: base)
+      # The output of mrbc is kept: the development error page shows it
+      # (PicorubyHelper#picoruby_include_tag). It goes to the log as
+      # before.
+      command = "Command (in #{base}): #{Shellwords.join(argv)}"
+      begin
+        output, status = Open3.capture2e(*argv, chdir: base)
+      rescue SystemCallError => e
+        raise CompileError.new("Failed to compile with mrbc: #{e.message}. #{command}")
+      end
+      output.each_line { |line| log line.chomp }
 
-      unless result
-        raise "Failed to compile with mrbc. Command (in #{base}): #{Shellwords.join(argv)}"
+      unless status.success?
+        raise CompileError.new("Failed to compile with mrbc. #{command}", output)
       end
 
       log "Successfully compiled to #{output_file}"

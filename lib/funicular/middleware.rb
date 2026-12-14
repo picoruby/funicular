@@ -6,9 +6,12 @@ module Funicular
       # last_signature: the sources of the last compile that was tried,
       # whether it passed or failed (see source_signature).
       # last_output_mtime: the mtime of app.mrb when it was last looked at.
-      attr_accessor :last_signature, :last_output_mtime, :compiling, :mutex
+      # last_error: the exception of the last compile, nil when it passed.
+      # The view helper raises it on a page that loads Funicular.
+      attr_accessor :last_signature, :last_output_mtime, :last_error, :compiling, :mutex
 
       def reset!
+        @last_error = nil
         @last_signature = nil
         @last_output_mtime = nil
         @compiling = false
@@ -67,8 +70,10 @@ module Funicular
           )
           compiler.compile
         end
+        self.class.last_error = nil
         invalidate_asset_pipeline_cache
       rescue => e
+        self.class.last_error = e
         Rails.logger.error "Funicular compilation failed: #{e.message}"
       ensure
         # A failure is remembered too. The same sources fail the same

@@ -40,6 +40,51 @@ class PicorubyHelperTest < Minitest::Test
     assert_includes html, "data-funicular-base"
   end
 
+  # --- a compile that failed (development) -----------------------------
+
+  def with_compile_error
+    require "funicular/compiler"
+    require "funicular/middleware"
+    Funicular::Middleware.last_error = Funicular::CompileError.new(
+      "Failed to compile with mrbc. Command (in /app): node mrbc.js",
+      "app/funicular/components/a.rb:3:7: unexpected 'end'\n"
+    )
+    yield
+  ensure
+    Funicular::Middleware.reset!
+  end
+
+  def test_a_failed_compile_raises_on_the_page_in_development
+    Rails.env_name = "development"
+    with_compile_error do
+      error = assert_raises(Funicular::CompileError) do
+        @view.picoruby_include_tag(source: :local_dist)
+      end
+      assert_includes error.message, "app.mrb did not compile"
+      assert_includes error.message, "app/funicular/components/a.rb:3:7: unexpected 'end'"
+      refute_includes error.message, "node mrbc.js"
+    end
+  end
+
+  def test_a_failure_without_output_shows_its_message
+    Rails.env_name = "development"
+    with_compile_error do
+      Funicular::Middleware.last_error = RuntimeError.new("Task collides with a built-in class")
+      error = assert_raises(Funicular::CompileError) do
+        @view.picoruby_include_tag(source: :local_dist)
+      end
+      assert_includes error.message, "Task collides with a built-in class"
+    end
+  end
+
+  def test_a_failed_compile_does_not_raise_outside_development
+    Rails.env_name = "production"
+    with_compile_error do
+      html = @view.picoruby_include_tag(source: :local_dist)
+      assert_includes html, "<script"
+    end
+  end
+
   def test_local_debug_source_path
     html = @view.picoruby_include_tag(source: :local_debug)
     assert_includes html, '<script src="/picoruby/debug/init.iife.js?v='

@@ -133,6 +133,23 @@ class MiddlewareTest < Minitest::Test
     assert_equal 3, @downstream_calls
   end
 
+  def test_the_last_error_is_there_until_a_compile_passes
+    with_app do |dir|
+      runs = []
+      stub_compiler_new(failing_compiler(runs)) do
+        Funicular::Middleware.new(@app).call({})
+      end
+      assert_equal "mrbc boom", Funicular::Middleware.last_error.message
+
+      source = File.join(dir, "app", "funicular", "home_component.rb")
+      File.utime(Time.now + 60, Time.now + 60, source)
+      stub_compiler_new(recording_compiler) do
+        Funicular::Middleware.new(@app).call({})
+      end
+      assert_nil Funicular::Middleware.last_error
+    end
+  end
+
   def test_a_failed_compile_is_tried_again_when_a_source_changes
     with_app do |dir|
       runs = []

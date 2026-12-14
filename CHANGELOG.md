@@ -83,8 +83,16 @@
   when it made no element, `true`, a Symbol, a Hash.
 - `text_node` is a reserved name in a component. A component that defines
   a method with this name raises `DSLCollisionError`.
+- In development, a page with `picoruby_include_tag` raises
+  `Funicular::CompileError` while the sources do not compile. The error
+  page of Rails shows what mrbc wrote. The page rendered before, and the
+  browser ran the `app.mrb` of the last compile that passed. A page
+  without the tag and an API response are as before.
+- `Funicular::Compiler` raises `Funicular::CompileError` (a `RuntimeError`,
+  with `#output`) when mrbc fails.
 
 ### Added
+
 
 - `text_node(value)` puts a text node at its place in a block, for text
   beside an element: `p { strong { "Note" }; text_node " read this" }`.
