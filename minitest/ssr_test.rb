@@ -105,6 +105,72 @@ class SSRTest < Minitest::Test
     assert_raises(ArgumentError) { el("script", {}, ["alert(1)"]) }
   end
 
+  # --- ErrorBoundary ------------------------------------------------------
+
+  class SsrBroken < Funicular::Component
+    def render
+      raise "ssr broken"
+    end
+  end
+
+  class SsrGuardedPage < Funicular::Component
+    def render
+      div do
+        h1 { "top" }
+        component(Funicular::ErrorBoundary) { component(SsrBroken) }
+        p { "after" }
+      end
+    end
+  end
+
+  class SsrCustomFallbackPage < Funicular::Component
+    def render
+      on_error = ->(error, info) { props[:seen] << [error.message, info[:component_class]] }
+      component(Funicular::ErrorBoundary, on_error: on_error,
+                fallback: ->(view, error) { view.p(class: "fb") { "no chart: #{error.message}" } }) do
+        div { component(SsrBroken) }
+      end
+    end
+  end
+
+  class SsrBarePage < Funicular::Component
+    def render
+      div { component(SsrBroken) }
+    end
+  end
+
+  def test_a_boundary_gives_its_fallback_and_the_page_goes_on
+    html = nil
+    Funicular.env = "production"
+    _out, err = capture_io { html = serialize(SsrGuardedPage.new.build_vdom) }
+    assert_includes html, "<h1>top</h1>"
+    assert_includes html, "Something went wrong"
+    assert_includes html, "<p>after</p>"
+    # Not development: the message is in the log only.
+    refute_includes html, "ssr broken"
+    assert_equal "[Funicular] SSRTest::SsrBroken (render) raised RuntimeError: ssr broken\n", err
+  ensure
+    Funicular.env = nil
+  end
+
+  def test_a_boundary_uses_its_fallback_and_calls_on_error
+    seen = []
+    html = nil
+    capture_io { html = serialize(SsrCustomFallbackPage.new(seen: seen).build_vdom) }
+    assert_includes html, ">no chart: ssr broken</p>"
+    refute_includes html, "<div>"
+    assert_equal [["ssr broken", "SSRTest::SsrBroken"]], seen
+  end
+
+  def test_an_exception_with_no_boundary_goes_to_the_caller
+    error = nil
+    _out, err = capture_io do
+      error = assert_raises(RuntimeError) { serialize(SsrBarePage.new.build_vdom) }
+    end
+    assert_equal "ssr broken", error.message
+    assert_equal "", err
+  end
+
   # --- Full SSR render (runtime + fixture app) --------------------------
 
   def test_render_injects_server_state

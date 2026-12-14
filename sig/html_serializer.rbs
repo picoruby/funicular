@@ -10,7 +10,12 @@ module Funicular
       def initialize: (?Runtime? runtime) -> void
       def render: (VNode? vnode) -> String
 
+      @runtime: Runtime?
+      @raised_error: StandardError?
+      @raised_vnode: Component?
+
       private
+      def render_error_boundary: (Funicular::ErrorBoundary boundary) -> String
       def render_element: (Element element) -> String
       def render_children: (Array[child_t] children, bool marks) -> String
       def render_text: (Text text) -> String

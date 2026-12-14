@@ -1034,6 +1034,133 @@ class ComponentPatchTest < Picotest::Test
     assert_equal([:leaf_unmounted], $cpt_log)
   end
 
+  # --- an ErrorBoundary after a hydrate, and in the HTML of the server ---
+
+  def define_hy
+    return if Object.const_defined?(:HyChild)
+    Object.const_set(:HyChild, Class.new(Funicular::Component))
+    HyChild.class_eval do
+      def initialize_state
+        { broken: false }
+      end
+
+      def render
+        raise "hy render broken" if $hy_mode == :render
+        raise "hy patch broken" if state[:broken]
+        span(id: "hy-child") { "hy child" }
+      end
+    end
+    Object.const_set(:HyPage, Class.new(Funicular::Component))
+    HyPage.class_eval do
+      def render
+        div do
+          h1(id: "hy-top") { "hy top" }
+          component(Funicular::ErrorBoundary) { component(HyChild) }
+        end
+      end
+    end
+  end
+
+  # A DOM as the server sends it: the page mounted with nothing broken.
+  def hy_server_dom
+    define_hy
+    $hy_mode = nil
+    Funicular.env = "development"
+    mount(HyPage)
+    JS.global.eval("document.body.childNodes[0]")
+  end
+
+  def test_a_boundary_takes_a_patch_below_it_after_a_hydrate
+    dom = hy_server_dom
+    page = HyPage.new
+    lines, raised = stderr_of { page.hydrate(dom) }
+    assert_equal(nil, raised)
+    assert_equal([], lines)
+    child = inner_child_of(page)
+    lines, raised = stderr_of { child.patch(broken: true) }
+    assert_equal(nil, raised)
+    assert_equal(["[Funicular] HyChild (update) raised RuntimeError: hy patch broken"], lines)
+    # The whole fallback is there, its first element too.
+    assert_equal("hy topSomething went wrongRuntimeError: hy patch brokenComponent: HyChild", body_text)
+  ensure
+    Funicular.env = nil
+  end
+
+  def inner_child_of(page)
+    found = [] #: Array[Funicular::Component]
+    page.send(:collect_child_components_recursive, page.vdom, found)
+    found.find { |c| c.is_a?(HyChild) }
+  end
+
+  # A hydrate does not hand an exception to a boundary: it raises, and
+  # the router then mounts the page, where the boundary takes it.
+  def test_a_hydrate_raises_for_an_exception_below_a_boundary
+    dom = hy_server_dom
+    $hy_mode = :render
+    page = HyPage.new
+    lines, raised = stderr_of { page.hydrate(dom) }
+    assert_equal("hy render broken", raised ? raised.message : nil)
+    assert_equal(["[Funicular] HyChild (hydrate) raised RuntimeError: hy render broken"], lines)
+  ensure
+    $hy_mode = nil
+    Funicular.env = nil
+  end
+
+  def test_the_html_of_the_server_has_the_fallback_of_a_boundary
+    define_hy
+    $hy_mode = :render
+    Funicular.env = "development"
+    html = ""
+    lines, raised = stderr_of { html = Funicular::VDOM::HTMLSerializer.serialize(HyPage.new.build_vdom) }
+    assert_equal(nil, raised)
+    assert_equal(["[Funicular] HyChild (render) raised RuntimeError: hy render broken"], lines)
+    assert_equal(true, html.include?('<h1 id="hy-top">hy top</h1>'))
+    assert_equal(true, html.include?("Something went wrong"))
+    assert_equal(true, html.include?("RuntimeError: hy render broken"))
+    assert_equal(false, html.include?("hy child"))
+  ensure
+    $hy_mode = nil
+    Funicular.env = nil
+  end
+
+  # A component that a hydrate made leaves as one that a mount made: the
+  # patch puts the new node in its place.
+  def test_a_patch_replaces_a_hydrated_child
+    unless Object.const_defined?(:HySwapLeaf)
+      Object.const_set(:HySwapLeaf, Class.new(Funicular::Component))
+      HySwapLeaf.class_eval do
+        def render
+          span(id: "hy-leaf") { "leaf" }
+        end
+      end
+      Object.const_set(:HySwap, Class.new(Funicular::Component))
+      HySwap.class_eval do
+        def initialize_state
+          { show: true }
+        end
+
+        def render
+          div do
+            if state[:show]
+              component(HySwapLeaf)
+            else
+              p(id: "hy-gone") { "gone" }
+            end
+          end
+        end
+      end
+    end
+    mount(HySwap)
+    page = HySwap.new
+    page.hydrate(JS.global.eval("document.body.childNodes[0]"))
+    assert_equal("leaf", body_text)
+    page.patch(show: false)
+    assert_equal("gone", body_text)
+    # The root of a hydrate has its container: an unmount takes it out.
+    page.unmount
+    assert_equal("", body_text)
+  end
+
   def test_a_patch_below_no_boundary_raises_as_before
     define_boundary_components
     $eb_log = []

@@ -130,6 +130,7 @@ module Funicular
       @mounted = false
       @error_boundary = nil
       @discarded = false
+      @hydrated_by_parent = false
       @updating = false
       @pending_patch = nil
       @update_hook_tasks = [] #: Array[Task]
@@ -649,6 +650,15 @@ module Funicular
     # and refs (plus wiring child components). The first client render must
     # match the server HTML, which is why state is seeded from
     # window.__FUNICULAR_STATE__ before calling this.
+    # Hydrate as a component that its parent hydrates
+    # (hydrate_child_components). Such a component gets no container, as
+    # a child that a mount renders gets none: the patch of its parent
+    # takes its DOM node out, not its own unmount.
+    def hydrate_as_child(dom_element)
+      @hydrated_by_parent = true
+      hydrate(dom_element)
+    end
+
     def hydrate(dom_element)
       return if @mounted
 
@@ -661,7 +671,7 @@ module Funicular
 
         # The router/start sets the container; without it, unmount could not
         # detach this subtree later. Derive it from the existing DOM.
-        @container ||= dom_element.parentNode
+        @container ||= dom_element.parentNode unless @hydrated_by_parent
         @dom_element = dom_element
 
         new_vdom = build_vdom
@@ -1407,7 +1417,7 @@ module Funicular
           instance.error_boundary = error_boundary_for_children
           instance.children = child.children
           child.instance = instance
-          instance.hydrate(child_dom)
+          instance.hydrate_as_child(child_dom)
         elsif child.is_a?(VDOM::Element)
           hydrate_child_components(child, child_dom)
         end

@@ -95,7 +95,36 @@ module Funicular
         instance.runtime = component_vnode.runtime || @runtime || Funicular::Runtime.new
         instance.children = component_vnode.children
         component_vnode.instance = instance
-        render(instance.build_vdom)
+        return render_error_boundary(instance) if instance.is_a?(Funicular::ErrorBoundary)
+
+        begin
+          render(instance.build_vdom)
+        rescue => e
+          # The innermost component names the place, for the boundary
+          # that takes the exception.
+          unless @raised_error.equal?(e)
+            @raised_error = e
+            @raised_vnode = component_vnode
+          end
+          raise e
+        end
+      end
+
+      # An ErrorBoundary works here as in the browser: an exception of a
+      # component in its block gives the HTML of the fallback, and the
+      # other parts of the page are in the result. The exception goes to
+      # the standard error (the log of the server). With no boundary
+      # around it, an exception goes to the caller as before.
+      def render_error_boundary(boundary)
+        render(boundary.build_vdom)
+      rescue => e
+        vnode = @raised_error.equal?(e) ? @raised_vnode : nil
+        raised_class = vnode ? vnode.component_class : boundary.class
+        Funicular.report_component_error(raised_class, "render", e)
+        boundary.catch_error(e, { component_class: raised_class.to_s, props: vnode ? vnode.props : {} })
+        # An exception of the fallback goes on, to a boundary around
+        # this one or to the caller.
+        render(boundary.build_vdom)
       end
 
       def serialize_props(props)

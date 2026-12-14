@@ -118,6 +118,12 @@
   with the same text as without a boundary
   (`[Funicular] Chart (render) raised ArgumentError: ...`). It got
   nothing unless `on_error` wrote it.
+- `Funicular::ErrorBoundary` works in the HTML of the server
+  (`Funicular::SSR.render`, `HTMLSerializer`). An exception of a
+  component in its block gives the HTML of the fallback, and the other
+  parts of the page are in the result. The standard error (the log of the
+  server) gets the exception. Such an exception went to the caller of
+  `SSR.render`, as one with no boundary around it still does.
 - A component in an element that a patch removes or replaces now
   unmounts: `component_will_unmount` and `component_unmounted` run, and
   its watches end. The same holds for a component below a component that
@@ -280,6 +286,10 @@
 
 ### Fixed
 
+- A patch that replaces a component of a hydrated page puts the new node
+  in its place. The place stayed empty: a component that a hydrate made
+  took its own DOM node out when it unmounted, and the patch then found
+  no node to replace. A page that a mount rendered was not affected.
 - `Funicular::FileUpload.upload_with_formdata` waits for the response. It
   polled for 10 seconds and then returned without a call of its block: a
   large file or a slow line left the page with no result. It sends through
