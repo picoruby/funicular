@@ -83,9 +83,30 @@
   when it made no element, `true`, a Symbol, a Hash.
 - `text_node` is a reserved name in a component. A component that defines
   a method with this name raises `DSLCollisionError`.
+- A page that raises in its render or its mount no longer leaves an empty
+  screen. The router puts an error page in its place, and the layouts stay
+  (see `router.error_page` below). An exception of a layout still stops
+  the application.
+- In development, a page with `picoruby_include_tag` raises
+  `Funicular::CompileError` while the sources do not compile. The error
+  page of Rails shows what mrbc wrote. The page rendered before, and the
+  browser ran the `app.mrb` of the last compile that passed. A page
+  without the tag and an API response are as before.
+- `Funicular::Compiler` raises `Funicular::CompileError` (a `RuntimeError`,
+  with `#output`) when mrbc fails.
+- The default fallback of `Funicular::ErrorBoundary` shows the class and
+  the message of the exception in development only. It showed them in
+  every environment.
 
 ### Added
 
+- `router.error_page(MyErrorPage)` sets the component that takes the place
+  of a page that raised. It gets the props `error`, `place` (the component
+  and the phase, `"CellPicker (render)"`), `location` and `retry` (a Proc
+  that mounts the page again). Without the call the router uses
+  `Funicular::ErrorPage`: the exception with a Retry button in
+  development, `Something went wrong.` with a Reload button in the other
+  environments. A navigation to another page removes it.
 - `text_node(value)` puts a text node at its place in a block, for text
   beside an element: `p { strong { "Note" }; text_node " read this" }`.
   The value of a block is its text only when the block makes no element.
@@ -298,6 +319,32 @@
   source directory outside Rails) and gives it relative paths. The bundled
   mrbc has an 8 MB stack. In a debug build, the file names in a backtrace
   are relative for the same reason (`app/funicular/components/a.rb`).
+- An exception of the application in the block of `Funicular.load_schemas`
+  (the first render, most of the time) reaches the caller. The block ran in
+  the callback of the last schema response, so the message named that
+  request (`GET /api/schema/x callback raised ...`), and the task of the
+  request swallowed the exception. The block runs after the requests, in
+  the task that called `load_schemas`.
+- The exceptions that Funicular reports go to the standard error, which a
+  browser shows with `console.error`. They went out with `puts`
+  (`console.log`), so a tool that collects errors did not see them. The
+  reports are: the callback of an HTTP request, an event handler,
+  `Funicular.start`, the `on_error` callback of an `ErrorBoundary`, and
+  Cable. The lines start with `[Funicular]`.
+- An exception in a render, a mount, an update or a hydrate names its
+  component: `[Funicular] CellPicker (render) raised ArgumentError: ...`.
+  The innermost component is the one named, and an exception is reported
+  one time.
+- The development middleware compiles a failed set of sources one time. It
+  tried again on every request, so each request of an application that did
+  not compile took the time of a compile. The next compile waits for a
+  change of the sources.
+- The development middleware compiles again when a source file goes away.
+  It compared the newest mtime only, which a deleted file does not change.
+- An `app.mrb` that the middleware did not write (a `rake funicular:compile`
+  by hand) reaches the browser without a restart of the server. The
+  middleware drops the fingerprint that Propshaft keeps when the file
+  changes.
 
 ### Removed
 

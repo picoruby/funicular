@@ -1,0 +1,11 @@
+module Funicular
+  class ErrorPage < Component
+    BOX_STYLE: String
+    TEXT_STYLE: String
+
+    def render: () -> VDOM::VNode
+
+    private def render_details: (StandardError error) -> VDOM::VNode
+    private def reload: () -> untyped
+  end
+end

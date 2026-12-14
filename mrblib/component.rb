@@ -514,6 +514,7 @@ module Funicular
         end
       rescue => e
         @pending_patch = nil
+        Funicular.report_component_error(self.class, "update", e)
         component_raised(e) if respond_to?(:component_raised)
         raise e
       ensure
@@ -553,6 +554,7 @@ module Funicular
         # false), so watch subscriptions taken before/during the mount
         # must be released here or they would pin the dead component.
         cleanup_watches
+        Funicular.report_component_error(self.class, "mount", e)
         component_raised(e) if respond_to?(:component_raised)
         raise e
       end
@@ -618,6 +620,7 @@ module Funicular
         # Same as mount: a failed hydrate cannot be unmounted, so the
         # watch subscriptions must not outlive it.
         cleanup_watches
+        Funicular.report_component_error(self.class, "hydrate", e)
         component_raised(e) if respond_to?(:component_raised)
         raise e
       end
@@ -848,14 +851,10 @@ module Funicular
 
     # Name the culprit before an event handler error is re-raised into
     # the JS bridge, where "Callback <id>: ArgumentError: ..." carries no
-    # hint of which component or handler it came from. Uses puts so the
-    # message reaches the browser console (same idiom as the
-    # ErrorBoundary logger). Never raises itself.
+    # hint of which component or handler it came from. Never raises
+    # itself.
     def report_handler_error(event_name, handler, error)
-      puts "[Funicular] #{self.class}#{handler} (on#{event_name}) raised " \
-           "#{error.class}: #{error.message}"
-    rescue
-      nil
+      Funicular.report_error("#{self.class}#{handler} (on#{event_name})", error)
     end
 
     # Collect ref elements from VDOM
@@ -965,6 +964,13 @@ module Funicular
 
       route = router.current_route
       return unless route
+
+      # The page raised: the error page is in its place (see
+      # Router#mount_layouts_with_error_page).
+      if router.page_error
+        return component(router.error_page_class,
+                         router.error_page_props.merge(key: "page-error:#{router.current_path}"))
+      end
 
       # The path decides which page is mounted: the key makes a new page
       # when the path changes (/drawings/1 -> /drawings/2), and preserve

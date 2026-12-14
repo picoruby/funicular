@@ -354,6 +354,41 @@ class CompilerTest < Minitest::Test
     end
   end
 
+  def test_a_failed_compile_keeps_what_mrbc_wrote
+    Dir.mktmpdir do |dir|
+      command = File.join(dir, "fake_node")
+      File.write(command, <<~SH)
+        #!/bin/sh
+        echo "a.rb:3:7: unexpected 'end'"
+        echo "to the standard error too" >&2
+        exit 1
+      SH
+      File.chmod(0o755, command)
+      compiler = prepared_compiler(dir, node: command)
+      error = nil
+      out, = capture_io do
+        error = assert_raises(Funicular::CompileError) { compiler.send(:compile_to_mrb) }
+      end
+      assert_includes error.message, "Failed to compile with mrbc"
+      assert_includes error.output, "a.rb:3:7: unexpected 'end'"
+      assert_includes error.output, "to the standard error too"
+      # The log has it as before.
+      assert_includes out, "a.rb:3:7: unexpected 'end'"
+    end
+  end
+
+  def test_a_command_that_does_not_start_is_a_compile_error
+    Dir.mktmpdir do |dir|
+      compiler = prepared_compiler(dir, node: File.join(dir, "no_such_node"))
+      error = nil
+      capture_io do
+        error = assert_raises(Funicular::CompileError) { compiler.send(:compile_to_mrb) }
+      end
+      assert_includes error.message, "Failed to compile with mrbc"
+      assert_equal "", error.output
+    end
+  end
+
   def test_compile_to_mrb_deletes_env_file_unless_kept
     Dir.mktmpdir do |dir|
       compiler = prepared_compiler(dir, node: "/bin/true")

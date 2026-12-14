@@ -18,7 +18,14 @@ module Funicular
   def self.has_ssr_state?: () -> bool
   def self.first_element_child: (JS::Element container_element) -> JS::Element?
 
-  def self.load_schemas: (Hash[singleton(Model), String] models) ?{ () -> void } -> void
+  self.@reported_component_error: StandardError?
+  self.@reported_component_place: String?
+
+  def self.component_error_place: (StandardError error) -> String?
+
+  def self.report_error: (String context, StandardError error) -> nil
+  def self.report_component_error: (untyped component_class, String phase, StandardError error) -> nil
+  def self.load_schemas:(Hash[singleton(Model), String] models) ?{ () -> void } -> void
   def self.__spawn_schema_request: (untyped model_class, String schema_name, Array[untyped] errors, Proc settle) -> Task
   def self.__request_schema: (untyped model_class, String schema_name, Array[untyped] errors, Proc settle) -> nil
   def self.__settle_boot_barrier: (Array[untyped] errors) ?{ () -> void } -> nil

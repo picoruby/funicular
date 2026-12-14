@@ -46,7 +46,7 @@ module Funicular
         begin
           props[:on_error].call(error, error_info)
         rescue => callback_error
-          puts "[ErrorBoundary] on_error callback failed: #{callback_error.message}"
+          Funicular.report_error("the on_error callback of #{self.class}", callback_error)
         end
       end
 
@@ -92,7 +92,10 @@ module Funicular
     def default_fallback
       div(class: 'error-boundary-fallback', style: 'padding: 20px; background: #fee; border: 1px solid #f00; border-radius: 4px;') do
         h3(style: 'color: #c00; margin: 0 0 10px 0;') { "Something went wrong" }
-        if state[:error]
+        # The message of an exception is not for the users of the
+        # application: it is on the console, and on the page only in
+        # development.
+        if Funicular.env.development? && state[:error]
           div(style: 'font-family: monospace; white-space: pre-wrap; font-size: 12px; color: #600;') do
             "#{state[:error].class}: #{state[:error].message}"
           end

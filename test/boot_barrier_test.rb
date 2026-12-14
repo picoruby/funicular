@@ -13,6 +13,12 @@ module Funicular
         # when the first schema request leaves.
         log = $bar_epoch_log
         log << Funicular::DB.session_epoch if log
+        # As the real transport: the response is there before get returns.
+        answer = $bar_answer
+        if answer
+          block.call(answer)
+          return
+        end
         $bar_pending << [url, block]
       end
     end
@@ -56,6 +62,7 @@ class BootBarrierTest < Picotest::Test
     JS.global.eval(FAKE_JS)
     $bar_pending = []
     $bar_epoch_log = []
+    $bar_answer = nil
     define_models
   end
 
@@ -129,6 +136,35 @@ class BootBarrierTest < Picotest::Test
     assert_equal([[0]],
                  Funicular::DB.replica.execute(
                    "SELECT COUNT(*) FROM bar_users"))
+  end
+
+  # The responses are there when the request tasks end, as with the real
+  # transport: the block runs in the task of the caller, after them.
+  def test_the_block_runs_one_time_when_the_responses_come_in_the_tasks
+    $bar_answer = ok(USER_SCHEMA)
+    $bar_done = 0
+    Funicular.load_schemas({ BarUser => "bar_user",
+                             BarPost => "bar_post" }) do
+      $bar_done += 1
+    end
+    assert_equal(1, $bar_done)
+    assert_equal(:ready, Funicular::DB.boot_state)
+  end
+
+  # The block ran in the callback of the last response, and the task of
+  # that request swallowed its exception.
+  def test_an_exception_of_the_block_reaches_the_caller
+    $bar_answer = ok(USER_SCHEMA)
+    raised = nil
+    begin
+      Funicular.load_schemas({ BarUser => "bar_user",
+                               BarPost => "bar_post" }) do
+        raise "boom in the application"
+      end
+    rescue => e
+      raised = e
+    end
+    assert_equal("boom in the application", raised ? raised.message : nil)
   end
 
   def test_partial_failure_settles_aggregates_and_never_completes

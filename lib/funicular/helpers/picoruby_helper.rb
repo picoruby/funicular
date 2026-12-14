@@ -54,6 +54,7 @@ module Funicular
       # isolation): the application id, the user-key contract, and the
       # session epoch. With the feature disabled these attributes are omitted.
       def picoruby_include_tag(source: nil, base_styles: true, **options)
+        raise_pending_compile_error
         resolved_source = source ? source.to_sym : Funicular.configuration.source_for(Rails.env)
         src = picoruby_src_for(resolved_source)
         # Caller extras survive, but the framework's contract values
@@ -88,6 +89,25 @@ module Funicular
 
         style = tag.style(PicorubyHelper.base_css.html_safe, "data-funicular-base": "")
         safe_join([style, script])
+      end
+
+      # In development, a page that loads Funicular does not render while
+      # the sources do not compile: the browser would run the app.mrb of
+      # the last compile that passed, with no sign of the failure. The
+      # error page of Rails shows what mrbc wrote. A page without this tag
+      # (plain ERB, an API response) is not concerned.
+      def raise_pending_compile_error
+        return unless Rails.env.development?
+        return unless defined?(Funicular::Middleware)
+
+        error = Funicular::Middleware.last_error
+        return unless error
+
+        detail = error.respond_to?(:output) ? error.output.to_s.strip : ""
+        detail = error.message if detail.empty?
+        raise Funicular::CompileError.new(
+          "app.mrb did not compile. Fix the source and reload.\n\n#{detail}", detail
+        )
       end
 
       # Renders the SSR #app container with the server-rendered HTML inside.

@@ -8,6 +8,7 @@ module Funicular
     attr_reader current_layouts: Array[singleton(Component)]
     attr_reader current_path: String?
     attr_reader current_search: String
+    attr_reader page_error: StandardError?
     attr_reader url_helpers: Module
     attr_reader route_helpers: untyped
 
@@ -21,6 +22,10 @@ module Funicular
     def set_default: (String path) -> void
     def layout: (singleton(Component) component_class) { () -> void } -> void
     def current_component: () -> Component?
+    def error_page: (singleton(Component) component_class) -> void
+    def error_page_class: () -> singleton(Component)
+    def error_page_props: () -> Hash[Symbol, untyped]
+    def retry_page: () -> void
     def match: (String path) -> [singleton(Component)?, Hash[Symbol, untyped]]
     def start: (?hydrate: bool) -> void
     def stop: () -> void
@@ -37,6 +42,8 @@ module Funicular
     private def params_with_query: (Hash[Symbol, untyped] params, String search) -> Hash[Symbol, untyped]
     private def update_current_page: (route_definition_t route, Hash[Symbol, untyped] params, String path, String search) -> bool
     private def render_with_layouts: (route_definition_t route, Hash[Symbol, untyped] params, String path, bool? hydrate_now, ?String search) -> void
+    private def mount_error_page: (StandardError error) -> void
+    private def mount_layouts_with_error_page: (StandardError error, Array[singleton(Component)] layouts) -> void
     private def find_component_instance: (untyped vnode, singleton(Component) component_class) -> Component?
     private def unmount_current_component: () -> void
     private def find_route: (String path) -> [singleton(Component) | nil, Hash[Symbol, untyped]]
