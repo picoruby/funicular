@@ -2,6 +2,7 @@ module Funicular
   class ErrorPage < Component
     BOX_STYLE: String
     TEXT_STYLE: String
+    BUTTON_STYLE: String
 
     def render: () -> VDOM::VNode
 
