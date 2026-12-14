@@ -26,6 +26,8 @@ module Funicular
     def error_page_class: () -> singleton(Component)
     def error_page_props: () -> Hash[Symbol, untyped]
     def retry_page: () -> void
+    def not_found: (singleton(Component) component_class) -> void
+    def not_found_class: () -> singleton(Component)
     def match: (String path) -> [singleton(Component)?, Hash[Symbol, untyped]]
     def start: (?hydrate: bool) -> void
     def stop: () -> void
@@ -46,6 +48,8 @@ module Funicular
     private def mount_layouts_with_error_page: (StandardError error, Array[singleton(Component)] layouts) -> void
     private def find_component_instance: (untyped vnode, singleton(Component) component_class) -> Component?
     private def unmount_current_component: () -> void
+    private def not_found_route: () -> route_definition_t
+    private def report_no_route: (String path) -> nil
     private def find_route: (String path) -> [singleton(Component) | nil, Hash[Symbol, untyped]]
     private def match_route: (String path) -> [route_definition_t?, Hash[Symbol, untyped]]
   end

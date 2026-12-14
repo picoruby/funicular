@@ -690,6 +690,115 @@ class ComponentPatchTest < Picotest::Test
     assert_equal("broken layout", raised ? raised.message : nil)
   end
 
+  # --- a path that no route matches ---------------------------------------
+
+  def define_not_found_components
+    return if Object.const_defined?(:CptMyNotFound)
+
+    Object.const_set(:CptMyNotFound, Class.new(Funicular::Component))
+    CptMyNotFound.class_eval do
+      def render
+        div(id: "my-not-found") { "nothing at #{props[:location]}" }
+      end
+    end
+  end
+
+  def test_a_path_with_no_route_shows_the_not_found_page
+    lines, raised = with_error_router do |router|
+      router.get("/good", to: CptGoodPage)
+      router.navigate("/nope?x=1")
+      text = body_text
+      assert_equal(true, text.include?("No route matches /nope?x=1"))
+      # The routes of the router, for a path that is not spelled right.
+      assert_equal(true, text.include?("/good  CptGoodPage"))
+      assert_equal("/nope", router.current_path)
+    end
+    assert_equal(nil, raised)
+    assert_equal(["[Funicular] No route matches /nope"], lines)
+  end
+
+  def test_the_not_found_page_shows_no_path_in_production
+    lines, raised = with_error_router("production") do |router|
+      router.get("/good", to: CptGoodPage)
+      router.navigate("/nope")
+      text = body_text
+      assert_equal(true, text.include?("Page not found."))
+      assert_equal(false, text.include?("/nope"))
+      assert_equal(false, text.include?("CptGoodPage"))
+    end
+    assert_equal(nil, raised)
+    # The console has it in every environment.
+    assert_equal(["[Funicular] No route matches /nope"], lines)
+  end
+
+  def test_a_navigation_to_a_path_with_no_route_takes_the_page_away
+    lines, raised = with_error_router do |router|
+      router.layout(CptShell) do
+        router.get("/good", to: CptGoodPage)
+      end
+      router.navigate("/good")
+      assert_equal("good", text_of("good"))
+
+      # The page before does not stay under the new URL.
+      router.navigate("/nope")
+      text = body_text
+      assert_equal(false, text.include?("good\n"))
+      assert_equal(nil, JS.global.eval("document.getElementById('good')"))
+      assert_equal(true, text.include?("No route matches /nope"))
+      # The default page has no layout.
+      assert_equal(nil, JS.global.eval("document.getElementById('shell')"))
+
+      # The same path again: no second report, the page stays.
+      router.navigate("/nope")
+      # Another path with no route: its own report.
+      router.navigate("/nope2")
+      assert_equal(true, body_text.include?("No route matches /nope2"))
+
+      router.navigate("/good")
+      assert_equal("shell", text_of("shell"))
+      assert_equal("good", text_of("good"))
+      assert_equal(false, body_text.include?("No route matches"))
+    end
+    assert_equal(nil, raised)
+    assert_equal(["[Funicular] No route matches /nope", "[Funicular] No route matches /nope2"], lines)
+  end
+
+  def test_a_not_found_page_of_the_application_under_its_layout
+    _lines, raised = with_error_router do |router|
+      define_not_found_components
+      router.layout(CptShell) do
+        router.get("/good", to: CptGoodPage)
+        router.not_found(CptMyNotFound)
+      end
+      router.navigate("/good")
+      root = router.instance_variable_get(:@layout_root)
+      router.navigate("/nope?x=1")
+      assert_equal("shell", text_of("shell"))
+      assert_equal("nothing at /nope?x=1", text_of("my-not-found"))
+      # The layout of the page before is the one of the call: it stays.
+      assert_equal(true, root.equal?(router.instance_variable_get(:@layout_root)))
+
+      router.navigate("/good")
+      assert_equal("good", text_of("good"))
+      assert_equal(nil, JS.global.eval("document.getElementById('my-not-found')"))
+    end
+    assert_equal(nil, raised)
+  end
+
+  def test_a_not_found_page_of_the_application_without_a_layout
+    _lines, raised = with_error_router do |router|
+      define_not_found_components
+      router.layout(CptShell) do
+        router.get("/good", to: CptGoodPage)
+      end
+      router.not_found(CptMyNotFound)
+      router.navigate("/nope")
+      assert_equal("nothing at /nope", text_of("my-not-found"))
+      assert_equal(nil, JS.global.eval("document.getElementById('shell')"))
+    end
+    assert_equal(nil, raised)
+  end
+
   def test_the_default_fallback_of_an_error_boundary_in_production
     define_error_page_components
     Object.const_set(:CptGuarded, Class.new(Funicular::Component)) unless Object.const_defined?(:CptGuarded)

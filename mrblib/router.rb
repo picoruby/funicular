@@ -15,6 +15,8 @@ module Funicular
     def initialize(container)
       @page_error = nil
       @error_page_class = nil
+      @not_found_class = nil
+      @not_found_layouts = [] #: Array[singleton(Component)]
       @container = container
       @routes = []
       @default_route = nil
@@ -98,6 +100,28 @@ module Funicular
         location: current_location,
         retry: -> { retry_page }
       }
+    end
+
+    # The page for a path that no route matches. Without this call it is
+    # Funicular::NotFoundPage, with no layout.
+    #
+    #   router.layout(AppLayout) do
+    #     router.get("/chat", to: ChatPage)
+    #     router.not_found(NotFoundPage)   # under AppLayout
+    #   end
+    #
+    # The layouts are the ones of the place of the call: inside a layout
+    # block the page shows under those layouts, outside of it alone. A
+    # path has no route here, so nothing else tells the layouts.
+    #
+    # The component gets the prop location: the path with its query.
+    def not_found(component_class)
+      @not_found_class = component_class
+      @not_found_layouts = @layout_stack.dup
+    end
+
+    def not_found_class
+      @not_found_class || Funicular::NotFoundPage
     end
 
     # Mount the page of the current location again.
@@ -263,12 +287,18 @@ module Funicular
       # Find matching route
       route, params = match_route(path)
 
-      unless route
-        # Maybe render a 404 component?
-        return
+      if route
+        params = params_with_query(params, search)
+      else
+        # No route matches: the not-found page is the page of this path.
+        # It goes the way of any page from here (layouts, the error page,
+        # the same path again), so the page before it does not stay under
+        # a new URL and the screen is not empty.
+        route = not_found_route
+        params = { location: "#{path}#{search}" }
+        report_no_route(path) unless @current_path == path
       end
       component_class = route[:component]
-      params = params_with_query(params, search)
 
       if @current_path == path
         # Don't remount if already on this path
@@ -510,6 +540,29 @@ module Funicular
       }.map {
         |s| s[1..-1]&.to_sym
       }.compact
+    end
+
+    # What handle_route_change uses for a path that no route matches.
+    def not_found_route
+      route = {
+        method: :get,
+        path: "",
+        component: not_found_class,
+        name: nil,
+        pattern_segments: [],
+        constraints: {},
+        layouts: @not_found_layouts
+      }
+      # @type var route: Funicular::route_definition_t
+      route
+    end
+
+    # One line on the console (console.error in a browser) for each path.
+    def report_no_route(path)
+      $stderr.puts "[Funicular] No route matches #{path}"
+      nil
+    rescue
+      nil
     end
 
     def find_route(path)

@@ -87,6 +87,11 @@
   screen. The router puts an error page in its place, and the layouts stay
   (see `router.error_page` below). An exception of a layout still stops
   the application.
+- A path that no route matches shows a not-found page, and the console
+  gets `[Funicular] No route matches /path` as an error. The router did
+  nothing for such a path: a direct visit left an empty screen, and a
+  navigation from a page changed the URL and kept the old page (see
+  `router.not_found` below).
 - In development, a page with `picoruby_include_tag` raises
   `Funicular::CompileError` while the sources do not compile. The error
   page of Rails shows what mrbc wrote. The page rendered before, and the
@@ -107,6 +112,12 @@
   `Funicular::ErrorPage`: the exception with a Retry button in
   development, `Something went wrong.` with a Reload button in the other
   environments. A navigation to another page removes it.
+- `router.not_found(MyNotFoundPage)` sets the page for a path that no
+  route matches. It gets the prop `location`. Inside a `router.layout`
+  block the page shows under the layouts of that block, outside of it
+  alone. Without the call the router uses `Funicular::NotFoundPage`, with
+  no layout: the path and the routes in development, `Page not found.` in
+  the other environments.
 - `text_node(value)` puts a text node at its place in a block, for text
   beside an element: `p { strong { "Note" }; text_node " read this" }`.
   The value of a block is its text only when the block makes no element.

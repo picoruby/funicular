@@ -1,0 +1,11 @@
+module Funicular
+  class NotFoundPage < Component
+    BOX_STYLE: String
+    TEXT_STYLE: String
+
+    def render: () -> VDOM::VNode
+
+    private def render_details: () -> VDOM::VNode
+    private def route_lines: () -> Array[String]
+  end
+end
