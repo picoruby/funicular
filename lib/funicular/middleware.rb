@@ -3,10 +3,14 @@
 module Funicular
   class Middleware
     class << self
-      attr_accessor :last_mtime, :compiling, :mutex
+      # last_signature: the sources of the last compile that was tried,
+      # whether it passed or failed (see source_signature).
+      # last_output_mtime: the mtime of app.mrb when it was last looked at.
+      attr_accessor :last_signature, :last_output_mtime, :compiling, :mutex
 
       def reset!
-        @last_mtime = nil
+        @last_signature = nil
+        @last_output_mtime = nil
         @compiling = false
         @mutex = Mutex.new
       end
@@ -33,16 +37,19 @@ module Funicular
     end
 
     def recompile_if_needed
-      current_mtime = latest_source_mtime
+      signature = source_signature
 
       # Skip if already compiling or if no changes detected
       return if self.class.compiling
-      return if self.class.last_mtime && current_mtime <= self.class.last_mtime
+      if signature == self.class.last_signature
+        sweep_if_output_changed
+        return
+      end
 
       self.class.mutex.synchronize do
         # Double-check inside the lock
         return if self.class.compiling
-        return if self.class.last_mtime && current_mtime <= self.class.last_mtime
+        return if signature == self.class.last_signature
 
         self.class.compiling = true
       end
@@ -60,13 +67,32 @@ module Funicular
           )
           compiler.compile
         end
-        self.class.last_mtime = current_mtime
         invalidate_asset_pipeline_cache
       rescue => e
         Rails.logger.error "Funicular compilation failed: #{e.message}"
       ensure
+        # A failure is remembered too. The same sources fail the same
+        # way, so the next compile waits for a change: a compile on every
+        # request made each of them slow.
+        self.class.last_signature = signature
+        self.class.last_output_mtime = output_mtime
         self.class.compiling = false
       end
+    end
+
+    # app.mrb changed and this middleware did not write it (a
+    # `rake funicular:compile` by hand): the asset pipeline still has the
+    # old fingerprint.
+    def sweep_if_output_changed
+      current = output_mtime
+      return if current == self.class.last_output_mtime
+
+      self.class.last_output_mtime = current
+      invalidate_asset_pipeline_cache
+    end
+
+    def output_mtime
+      File.exist?(@output_file) ? File.mtime(@output_file) : nil
     end
 
     # Force the asset pipeline to drop its cached fingerprint for app.mrb.
@@ -92,13 +118,16 @@ module Funicular
       load_path.cache_sweeper.execute
     end
 
-    def latest_source_mtime
+    # What a compile depends on: the list of the source files and the
+    # newest mtime among them. The list is there for a deleted file,
+    # which leaves the newest mtime as it was.
+    def source_signature
       source_files = Dir.glob(File.join(@source_dir, "**", "*.rb"))
       plugin_files = plugin_source_files
-      all_files = source_files + plugin_files
-      return Time.at(0) if all_files.empty?
+      all_files = (source_files + plugin_files).map(&:to_s).sort
+      return [all_files, Time.at(0)] if all_files.empty?
 
-      all_files.map { |f| File.mtime(f) }.max
+      [all_files, all_files.map { |f| File.mtime(f) }.max]
     end
 
     def build_plugins

@@ -298,6 +298,16 @@
   source directory outside Rails) and gives it relative paths. The bundled
   mrbc has an 8 MB stack. In a debug build, the file names in a backtrace
   are relative for the same reason (`app/funicular/components/a.rb`).
+- The development middleware compiles a failed set of sources one time. It
+  tried again on every request, so each request of an application that did
+  not compile took the time of a compile. The next compile waits for a
+  change of the sources.
+- The development middleware compiles again when a source file goes away.
+  It compared the newest mtime only, which a deleted file does not change.
+- An `app.mrb` that the middleware did not write (a `rake funicular:compile`
+  by hand) reaches the browser without a restart of the server. The
+  middleware drops the fingerprint that Propshaft keeps when the file
+  changes.
 
 ### Removed
 

@@ -8,9 +8,10 @@ require_relative "support/rails_stub"
 require "funicular/middleware"
 
 # Exercises the development-only recompile middleware: when it decides to
-# recompile (env + source dir presence + mtime), the compiling/last_mtime
-# guard state machine, and that a compiler failure is swallowed so the request
-# still passes through. The real mrbc spawn is stubbed out.
+# recompile (env + source dir presence + the signature of the sources), the
+# compiling/last_signature guard state machine, and that a compiler failure is
+# swallowed so the request still passes through and is not tried again until
+# a source changes. The real mrbc spawn is stubbed out.
 class MiddlewareTest < Minitest::Test
   def setup
     Rails.reset_stub!
@@ -75,7 +76,7 @@ class MiddlewareTest < Minitest::Test
         Funicular::Middleware.new(@app).call({})
       end
     end
-    assert_nil Funicular::Middleware.last_mtime
+    assert_nil Funicular::Middleware.last_signature
   end
 
   def test_skips_recompile_when_source_dir_absent
@@ -84,28 +85,109 @@ class MiddlewareTest < Minitest::Test
       stub_compiler_new(->(*) { flunk "should not compile without sources" }) do
         Funicular::Middleware.new(@app).call({})
       end
-      assert_nil Funicular::Middleware.last_mtime
+      assert_nil Funicular::Middleware.last_signature
     end
   end
 
-  def test_compiles_and_records_last_mtime_on_first_request
+  def test_compiles_and_records_the_signature_on_first_request
     with_app do
       compiler = recording_compiler
       stub_compiler_new(compiler) do
         Funicular::Middleware.new(@app).call({})
       end
       assert compiler.compiled?, "expected the compiler to run"
-      refute_nil Funicular::Middleware.last_mtime
+      refute_nil Funicular::Middleware.last_signature
       refute Funicular::Middleware.compiling, "compiling flag must be cleared"
     end
   end
 
   def test_skips_recompile_when_sources_unchanged
     with_app do
-      # Pretend a compile already happened in the future so nothing is stale.
-      Funicular::Middleware.last_mtime = Time.now + 3600
+      stub_compiler_new(recording_compiler) do
+        Funicular::Middleware.new(@app).call({})
+      end
       stub_compiler_new(->(*) { flunk "should not recompile unchanged sources" }) do
         Funicular::Middleware.new(@app).call({})
+      end
+    end
+  end
+
+  # A compiler double that counts its runs and always fails.
+  def failing_compiler(runs)
+    compiler = Object.new
+    compiler.define_singleton_method(:compile) do
+      runs << true
+      raise "mrbc boom"
+    end
+    compiler
+  end
+
+  def test_a_failed_compile_is_not_tried_again_for_the_same_sources
+    with_app do
+      runs = []
+      stub_compiler_new(failing_compiler(runs)) do
+        3.times { Funicular::Middleware.new(@app).call({}) }
+      end
+      assert_equal 1, runs.size
+    end
+    assert_equal 3, @downstream_calls
+  end
+
+  def test_a_failed_compile_is_tried_again_when_a_source_changes
+    with_app do |dir|
+      runs = []
+      stub_compiler_new(failing_compiler(runs)) do
+        Funicular::Middleware.new(@app).call({})
+        source = File.join(dir, "app", "funicular", "home_component.rb")
+        File.utime(Time.now + 60, Time.now + 60, source)
+        Funicular::Middleware.new(@app).call({})
+      end
+      assert_equal 2, runs.size
+    end
+  end
+
+  def test_a_deleted_source_file_recompiles
+    with_app do |dir|
+      old = File.join(dir, "app", "funicular", "old_component.rb")
+      File.write(old, "# old\n")
+      # The file that stays is the newest one, so the newest mtime alone
+      # does not show that a file went away.
+      File.utime(Time.now - 60, Time.now - 60, old)
+      first = recording_compiler
+      stub_compiler_new(first) { Funicular::Middleware.new(@app).call({}) }
+      File.delete(old)
+      second = recording_compiler
+      stub_compiler_new(second) { Funicular::Middleware.new(@app).call({}) }
+      assert second.compiled?, "expected a compile after a source file was deleted"
+    end
+  end
+
+  def with_sweeper
+    swept = []
+    sweeper = Object.new
+    sweeper.define_singleton_method(:execute) { swept << true }
+    load_path = Struct.new(:cache_sweeper).new(sweeper)
+    assets = Struct.new(:load_path).new(load_path)
+    Rails.application = Struct.new(:assets).new(assets)
+    yield swept
+  end
+
+  def test_an_output_written_outside_the_middleware_sweeps_the_cache
+    with_sweeper do |swept|
+      with_app do |dir|
+        runs = []
+        stub_compiler_new(failing_compiler(runs)) do
+          Funicular::Middleware.new(@app).call({})
+          assert_empty swept, "a failed compile leaves the cache alone"
+          # A compile by hand writes app.mrb.
+          output = File.join(dir, "app", "assets", "builds", "app.mrb")
+          FileUtils.mkdir_p(File.dirname(output))
+          File.write(output, "RITE")
+          Funicular::Middleware.new(@app).call({})
+          Funicular::Middleware.new(@app).call({})
+        end
+        assert_equal 1, runs.size
+        assert_equal [true], swept, "expected one sweep for the new app.mrb"
       end
     end
   end
@@ -144,10 +226,12 @@ class MiddlewareTest < Minitest::Test
   end
 
   def test_reset_clears_class_state
-    Funicular::Middleware.last_mtime = Time.now
+    Funicular::Middleware.last_signature = [["a.rb"], Time.now]
+    Funicular::Middleware.last_output_mtime = Time.now
     Funicular::Middleware.compiling = true
     Funicular::Middleware.reset!
-    assert_nil Funicular::Middleware.last_mtime
+    assert_nil Funicular::Middleware.last_signature
+    assert_nil Funicular::Middleware.last_output_mtime
     refute Funicular::Middleware.compiling
     assert_instance_of Mutex, Funicular::Middleware.mutex
   end
