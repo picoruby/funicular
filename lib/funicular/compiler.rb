@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "pathname"
 require "shellwords"
 
 module Funicular
@@ -261,6 +262,21 @@ module Funicular
     end
     private_class_method :needed_file
 
+    # +path+ as mrbc gets it when it runs in +base+: relative to +base+
+    # when that is shorter, absolute otherwise (a file of a plugin gem,
+    # or one on another drive).
+    def self.short_path(path, base)
+      absolute = File.expand_path(path.to_s)
+      begin
+        relative = Pathname.new(absolute).relative_path_from(Pathname.new(base)).to_s
+      rescue ArgumentError
+        return absolute
+      end
+      # mrbc reads a leading "-" as an option.
+      relative = "./#{relative}" if relative.start_with?("-")
+      relative.bytesize < absolute.bytesize ? relative : absolute
+    end
+
     attr_reader :source_dir, :output_file, :debug_mode, :logger, :prepend_source_files
 
     def initialize(source_dir:, output_file:, debug_mode: false, logger: nil, prepend_source_files: [])
@@ -377,13 +393,30 @@ module Funicular
       end
     end
 
+    # The directory mrbc runs in: the root of the Rails application when
+    # the sources are below it (app/funicular/...), the source directory
+    # otherwise.
+    def base_dir
+      source = File.expand_path(source_dir.to_s)
+      root = defined?(::Rails) && ::Rails.respond_to?(:root) ? ::Rails.root : nil
+      if root
+        root = File.expand_path(root.to_s)
+        return root if source == root || source.start_with?(root + File::SEPARATOR)
+      end
+      source
+    end
+
     def compile_to_mrb
       all_files = @source_files.dup
       all_files << @env_file if @env_file
+      # mrbc gets short paths. Its JavaScript loader copies every
+      # argument onto the stack of the wasm, so the absolute paths of a
+      # few hundred files alone can overflow it.
+      base = base_dir
       argv = [node_command, MRBC_JS]
       argv << "-g" if debug_mode
-      argv += ["-o", output_file.to_s]
-      argv += all_files.map(&:to_s)
+      argv += ["-o", self.class.short_path(output_file, base)]
+      argv += all_files.map { |file| self.class.short_path(file, base) }
 
       log "Compiling Funicular Ruby..."
       log "  Source: #{source_dir}" if source_dir
@@ -395,10 +428,10 @@ module Funicular
       log "  Debug mode: #{debug_mode}"
       log "  Files: #{all_files.size} files"
 
-      result = system(*argv)
+      result = system(*argv, chdir: base)
 
       unless result
-        raise "Failed to compile with mrbc. Command: #{Shellwords.join(argv)}"
+        raise "Failed to compile with mrbc. Command (in #{base}): #{Shellwords.join(argv)}"
       end
 
       log "Successfully compiled to #{output_file}"

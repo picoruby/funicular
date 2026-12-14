@@ -366,6 +366,75 @@ class CompilerTest < Minitest::Test
     end
   end
 
+  # --- the paths mrbc gets ----------------------------------------------
+
+  def test_short_path_is_relative_below_the_base
+    assert_equal "app/funicular/a.rb",
+                 Funicular::Compiler.short_path("/srv/app/app/funicular/a.rb", "/srv/app")
+  end
+
+  def test_short_path_stays_absolute_when_relative_is_longer
+    assert_equal "/gems/plugin/x.rb",
+                 Funicular::Compiler.short_path("/gems/plugin/x.rb", "/srv/a/b/c/d/e/f/g")
+  end
+
+  def test_short_path_never_starts_with_a_dash
+    assert_equal "./-x.rb", Funicular::Compiler.short_path("/srv/app/-x.rb", "/srv/app")
+  end
+
+  # A stand-in for `node` that records where it runs and what it gets.
+  def recording_command(dir)
+    command = File.join(dir, "fake_node")
+    File.write(command, <<~SH)
+      #!/bin/sh
+      pwd > "#{dir}/pwd.txt"
+      printf '%s\\n' "$@" > "#{dir}/argv.txt"
+    SH
+    File.chmod(0o755, command)
+    command
+  end
+
+  def test_mrbc_runs_in_the_source_directory_with_relative_paths
+    Dir.mktmpdir do |dir|
+      dir = File.realpath(dir)
+      FileUtils.mkdir_p(File.join(dir, "src", "components"))
+      src = File.join(dir, "src", "components", "a.rb")
+      File.write(src, "")
+      compiler = make_compiler(source_dir: File.join(dir, "src"),
+                               output_file: File.join(dir, "src", "out.mrb"))
+      compiler.instance_variable_set(:@node_command, recording_command(dir))
+      compiler.instance_variable_set(:@source_files, [src])
+      compiler.instance_variable_set(:@env_file, nil)
+
+      capture_io { compiler.send(:compile_to_mrb) }
+      assert_equal File.join(dir, "src"), File.read(File.join(dir, "pwd.txt")).chomp
+      argv = File.read(File.join(dir, "argv.txt")).split("\n")
+      assert_equal ["-o", "out.mrb", "components/a.rb"], argv[1..]
+    end
+  end
+
+  def test_mrbc_runs_in_the_rails_root_when_the_sources_are_below_it
+    Dir.mktmpdir do |dir|
+      dir = File.realpath(dir)
+      FileUtils.mkdir_p(File.join(dir, "app", "funicular"))
+      src = File.join(dir, "app", "funicular", "a.rb")
+      File.write(src, "")
+      Rails.root = Pathname.new(dir)
+      compiler = make_compiler(source_dir: File.join(dir, "app", "funicular"),
+                               output_file: File.join(dir, "app", "assets", "builds", "app.mrb"))
+      compiler.instance_variable_set(:@node_command, recording_command(dir))
+      compiler.instance_variable_set(:@source_files, [src])
+      compiler.instance_variable_set(:@env_file, nil)
+
+      capture_io { compiler.send(:compile_to_mrb) }
+      assert_equal dir, File.read(File.join(dir, "pwd.txt")).chomp
+      argv = File.read(File.join(dir, "argv.txt")).split("\n")
+      assert_equal ["-o", "app/assets/builds/app.mrb", "app/funicular/a.rb"], argv[1..]
+    end
+  ensure
+    Rails.reset_stub!
+  end
+
   def test_logger_is_used_when_provided
     Dir.mktmpdir do |dir|
       messages = []
