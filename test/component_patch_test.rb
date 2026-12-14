@@ -442,6 +442,97 @@ class ComponentPatchTest < Picotest::Test
     component
   end
 
+  # --- an exception names its component on the standard error -----------
+
+  # Stands in for $stderr and keeps what it gets.
+  class StderrSpy
+    attr_reader :lines
+
+    def initialize
+      @lines = []
+    end
+
+    def puts(*args)
+      args.each { |arg| @lines << arg.to_s }
+      nil
+    end
+  end
+
+  def define_broken_components
+    return if Object.const_defined?(:CptBroken)
+
+    Object.const_set(:CptBroken, Class.new(Funicular::Component))
+    CptBroken.class_eval do
+      def render
+        raise ArgumentError, "no such tag"
+      end
+    end
+
+    Object.const_set(:CptAroundBroken, Class.new(Funicular::Component))
+    CptAroundBroken.class_eval do
+      def render
+        div { component(CptBroken) }
+      end
+    end
+
+    Object.const_set(:CptBrokenRoot, Class.new(Funicular::Component))
+    CptBrokenRoot.class_eval do
+      def render
+        div { component(CptAroundBroken) }
+      end
+    end
+
+    Object.const_set(:CptBrokenLater, Class.new(Funicular::Component))
+    CptBrokenLater.class_eval do
+      def initialize_state
+        { broken: false }
+      end
+
+      def render
+        raise "broken on update" if state[:broken]
+        div { "fine" }
+      end
+    end
+  end
+
+  # The lines that the block sends to the standard error, and the
+  # exception it raises.
+  def stderr_of
+    define_broken_components
+    stderr = $stderr
+    spy = StderrSpy.new
+    $stderr = spy
+    raised = nil
+    begin
+      yield
+    rescue => e
+      raised = e
+    end
+    [spy.lines, raised]
+  ensure
+    $stderr = stderr
+  end
+
+  def test_a_render_error_names_the_innermost_component_one_time
+    lines, raised = stderr_of { mount(CptBrokenRoot) }
+    assert_equal("no such tag", raised ? raised.message : nil)
+    assert_equal(["[Funicular] CptBroken (render) raised ArgumentError: no such tag"], lines)
+  end
+
+  def test_an_error_of_the_root_component_names_it
+    lines, raised = stderr_of { mount(CptBroken) }
+    assert_equal("no such tag", raised ? raised.message : nil)
+    assert_equal(["[Funicular] CptBroken (mount) raised ArgumentError: no such tag"], lines)
+  end
+
+  def test_an_error_of_an_update_names_the_component
+    define_broken_components
+    component = mount(CptBrokenLater)
+    lines, raised = stderr_of { component.patch(broken: true) }
+    assert_equal("broken on update", raised ? raised.message : nil)
+    assert_equal(["[Funicular] CptBrokenLater (update) raised RuntimeError: broken on update"], lines)
+  end
+
   # The handler runs as a task of its own: give it time to end.
   def click(id)
     JS.global.eval("document.getElementById('#{id}').dispatchEvent(new Event('click'))")

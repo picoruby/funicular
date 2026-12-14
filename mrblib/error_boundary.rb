@@ -46,7 +46,7 @@ module Funicular
         begin
           props[:on_error].call(error, error_info)
         rescue => callback_error
-          puts "[ErrorBoundary] on_error callback failed: #{callback_error.message}"
+          Funicular.report_error("the on_error callback of #{self.class}", callback_error)
         end
       end
 

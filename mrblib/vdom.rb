@@ -443,6 +443,7 @@ module Funicular
             fallback_dom
           else
             # No error boundary to catch this error, let it propagate
+            Funicular.report_component_error(component_vnode.component_class, "render", e)
             raise e
           end
         ensure

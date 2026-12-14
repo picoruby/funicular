@@ -298,6 +298,22 @@
   source directory outside Rails) and gives it relative paths. The bundled
   mrbc has an 8 MB stack. In a debug build, the file names in a backtrace
   are relative for the same reason (`app/funicular/components/a.rb`).
+- An exception of the application in the block of `Funicular.load_schemas`
+  (the first render, most of the time) reaches the caller. The block ran in
+  the callback of the last schema response, so the message named that
+  request (`GET /api/schema/x callback raised ...`), and the task of the
+  request swallowed the exception. The block runs after the requests, in
+  the task that called `load_schemas`.
+- The exceptions that Funicular reports go to the standard error, which a
+  browser shows with `console.error`. They went out with `puts`
+  (`console.log`), so a tool that collects errors did not see them. The
+  reports are: the callback of an HTTP request, an event handler,
+  `Funicular.start`, the `on_error` callback of an `ErrorBoundary`, and
+  Cable. The lines start with `[Funicular]`.
+- An exception in a render, a mount, an update or a hydrate names its
+  component: `[Funicular] CellPicker (render) raised ArgumentError: ...`.
+  The innermost component is the one named, and an exception is reported
+  one time.
 - The development middleware compiles a failed set of sources one time. It
   tried again on every request, so each request of an application that did
   not compile took the time of a compile. The next compile waits for a

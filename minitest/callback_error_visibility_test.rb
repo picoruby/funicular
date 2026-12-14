@@ -31,13 +31,15 @@ class CallbackErrorVisibilityTest < Minitest::Test
   def test_report_handler_error_names_component_handler_and_event
     error = ArgumentError.new("wrong number of arguments (given 1, expected 0)")
 
-    out, _err = capture_io do
+    # The report goes to the standard error: console.error in a browser.
+    out, err = capture_io do
       probe_component.report_handler_error("click", "#handle_save", error)
     end
 
-    assert_includes out, "CheckoutProbeComponent#handle_save"
-    assert_includes out, "(onclick)"
-    assert_includes out, "ArgumentError: wrong number of arguments"
+    assert_empty out
+    assert_includes err, "CheckoutProbeComponent#handle_save"
+    assert_includes err, "(onclick)"
+    assert_includes err, "ArgumentError: wrong number of arguments"
   end
 
   def test_report_handler_error_never_raises

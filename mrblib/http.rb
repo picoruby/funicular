@@ -274,8 +274,7 @@ module Funicular
           # handler otherwise just freezes the page in its loading
           # state.
           if settled
-            puts "[Funicular::HTTP] #{method} #{url} callback raised " \
-                 "#{e.class}: #{e.message}"
+            Funicular.report_error("the callback of #{method} #{url}", e)
             raise e
           end
           settled = true

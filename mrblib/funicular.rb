@@ -111,6 +111,27 @@ module Funicular
     child.is_a?(JS::Element) ? child : nil
   end
 
+  # Report an exception that Funicular caught or passes on. It goes to
+  # the standard error of the runtime, which a browser shows with
+  # console.error: a tool that collects errors finds it there, and does
+  # not find a line of puts (console.log). Never raises itself.
+  def self.report_error(context, error)
+    $stderr.puts "[Funicular] #{context} raised #{error.class}: #{error.message}"
+    nil
+  rescue
+    nil
+  end
+
+  # Report the component in which an exception came up. The exception
+  # goes on through the mount or the update of each parent, and every one
+  # of them comes here: the innermost component is the one to name, so an
+  # exception is reported one time.
+  def self.report_component_error(component_class, phase, error)
+    return nil if @reported_component_error.equal?(error)
+    @reported_component_error = error
+    report_error("#{component_class} (#{phase})", error)
+  end
+
   # The schema boot barrier (docs decisions 6/19).
   # Usage:
   #   Funicular.load_schemas({ User => "user", Session => "session" }) do
@@ -142,11 +163,20 @@ module Funicular
     settled = 0
     # @type var errors: Array[untyped]
     errors = []
-    completed = false
 
+    completed = false
+    joined = false
+
+    # While the request tasks run, a slot only counts. The completion
+    # block does not run in the callback of the last response: there, an
+    # exception of the application (its first render) was reported as a
+    # failure of that schema request, and the task of the request
+    # swallowed it. The block runs below, after the tasks ended.
     settle = -> {
       settled += 1
-      # Exactly once, and only with every slot settled.
+      # A transport that answers after its task ended: the last answer
+      # completes the barrier.
+      next unless joined
       next if completed
       next if settled < total
       completed = true
@@ -180,6 +210,15 @@ module Funicular
     while i < tasks.size
       tasks[i].join
       i += 1
+    end
+
+    # Funicular::HTTP suspends the task of a request until the response
+    # is there, so every slot is settled now. The block runs in the task
+    # of the caller: its exception goes to the caller of load_schemas.
+    joined = true
+    if total <= settled && !completed
+      completed = true
+      __settle_boot_barrier(errors, &block)
     end
   end
 
@@ -352,8 +391,8 @@ module Funicular
 
     raise "Either component_class or block must be provided"
   rescue => e
-    puts "Exception in Funicular.start: #{e.message}"
-    puts e.backtrace
+    report_error("Funicular.start", e)
+    $stderr.puts e.backtrace
     raise e
   end
 

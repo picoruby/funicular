@@ -61,7 +61,7 @@ module Funicular
             data_str = data_obj.to_s # Always convert JS::Object to Ruby String
             handle_message(data_str)
           rescue => e
-            puts "[Cable] Error in onmessage: #{e.class}: #{e.message}"
+            Funicular.report_error("Cable onmessage", e)
           end
         end
 
@@ -164,7 +164,7 @@ module Funicular
           @reconnect_attempts += 1
           connect
         rescue => e
-          puts "[Cable] Error in schedule_reconnect: #{e.class}: #{e.message}"
+          Funicular.report_error("Cable schedule_reconnect", e)
         end
       end
 
