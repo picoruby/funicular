@@ -19,6 +19,9 @@ module Funicular
   def self.first_element_child: (JS::Element container_element) -> JS::Element?
 
   self.@reported_component_error: StandardError?
+  self.@reported_component_place: String?
+
+  def self.component_error_place: (StandardError error) -> String?
 
   def self.report_error: (String context, StandardError error) -> nil
   def self.report_component_error: (untyped component_class, String phase, StandardError error) -> nil

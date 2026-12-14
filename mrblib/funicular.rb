@@ -129,7 +129,14 @@ module Funicular
   def self.report_component_error(component_class, phase, error)
     return nil if @reported_component_error.equal?(error)
     @reported_component_error = error
+    @reported_component_place = "#{component_class} (#{phase})"
     report_error("#{component_class} (#{phase})", error)
+  end
+
+  # "CellPicker (render)": the component and the phase in which +error+
+  # came up. nil for an exception that no component reported.
+  def self.component_error_place(error)
+    @reported_component_error.equal?(error) ? @reported_component_place : nil
   end
 
   # The schema boot barrier (docs decisions 6/19).

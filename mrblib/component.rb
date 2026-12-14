@@ -965,6 +965,13 @@ module Funicular
       route = router.current_route
       return unless route
 
+      # The page raised: the error page is in its place (see
+      # Router#mount_layouts_with_error_page).
+      if router.page_error
+        return component(router.error_page_class,
+                         router.error_page_props.merge(key: "page-error:#{router.current_path}"))
+      end
+
       # The path decides which page is mounted: the key makes a new page
       # when the path changes (/drawings/1 -> /drawings/2), and preserve
       # keeps the page when only the query changes (?open=1 -> ?open=2).

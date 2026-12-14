@@ -20,7 +20,8 @@ module Funicular
       # Load order is by dependency at *class-body* evaluation time. Most
       # files reference JS / other classes only inside methods, so only a
       # few real dependencies exist (vdom before html_serializer; styles and
-      # vdom before component; component before error_boundary).
+      # vdom before component; component before error_boundary and
+      # error_page).
       LOAD_ORDER = %w[
         0_tags
         environment_inquirer
@@ -35,6 +36,7 @@ module Funicular
         debug
         component
         error_boundary
+        error_page
         router
         0_validations
         1_validators

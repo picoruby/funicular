@@ -47,6 +47,10 @@ class ComponentPatchTest < Picotest::Test
           node._detach();
           return node;
         }
+        // Only what the router does with it: innerHTML = '' empties.
+        set innerHTML(html) {
+          while (this.childNodes.length) this.childNodes[0]._detach();
+        }
         replaceChild(node, old) {
           node._detach();
           const i = this.childNodes.indexOf(old);
@@ -531,6 +535,176 @@ class ComponentPatchTest < Picotest::Test
     lines, raised = stderr_of { component.patch(broken: true) }
     assert_equal("broken on update", raised ? raised.message : nil)
     assert_equal(["[Funicular] CptBrokenLater (update) raised RuntimeError: broken on update"], lines)
+  end
+
+  # --- the error page of the router -------------------------------------
+
+  def define_error_page_components
+    define_broken_components
+    return if Object.const_defined?(:CptGoodPage)
+
+    Object.const_set(:CptGoodPage, Class.new(Funicular::Component))
+    CptGoodPage.class_eval do
+      def render
+        div(id: "good") { "good" }
+      end
+    end
+
+    # Raises while $cpt_break is true.
+    Object.const_set(:CptFlakyPage, Class.new(Funicular::Component))
+    CptFlakyPage.class_eval do
+      def render
+        raise "flaky" if $cpt_break
+        div(id: "flaky") { "works" }
+      end
+    end
+
+    Object.const_set(:CptMyErrorPage, Class.new(Funicular::Component))
+    CptMyErrorPage.class_eval do
+      def render
+        div(id: "my-error") { "#{props[:error].message} at #{props[:location]} in #{props[:place]}" }
+      end
+    end
+
+    Object.const_set(:CptBrokenShell, Class.new(Funicular::Component))
+    CptBrokenShell.class_eval do
+      def render
+        raise "broken layout"
+      end
+    end
+  end
+
+  def body_text
+    JS.global.eval("document.body.textContent").to_s
+  end
+
+  # A router on the fake DOM, in +env+. The block gets it with the
+  # standard error turned away.
+  def with_error_router(env = "development")
+    router = query_router
+    define_error_page_components
+    Funicular.env = env
+    stderr_of { yield router }
+  ensure
+    Funicular.env = nil
+  end
+
+  def test_a_page_that_raises_leaves_the_layout_and_shows_the_error
+    _lines, raised = with_error_router do |router|
+      router.layout(CptShell) do
+        router.get("/broken", to: CptBroken)
+        router.get("/good", to: CptGoodPage)
+      end
+      router.navigate("/broken")
+      assert_equal("shell", text_of("shell"))
+      assert_equal("no such tag", router.page_error.message)
+      text = body_text
+      assert_equal(true, text.include?("ArgumentError in CptBroken (render)"))
+      assert_equal(true, text.include?("no such tag"))
+      assert_equal(true, text.include?("Page: /broken"))
+      assert_equal(true, text.include?("Retry"))
+
+      # Another page takes the place of the error page.
+      router.navigate("/good")
+      assert_equal(nil, router.page_error)
+      assert_equal("shell", text_of("shell"))
+      assert_equal("good", text_of("good"))
+      assert_equal(false, body_text.include?("no such tag"))
+    end
+    assert_equal(nil, raised)
+  end
+
+  def test_the_error_page_of_a_page_without_a_layout
+    _lines, raised = with_error_router do |router|
+      router.get("/broken", to: CptBroken)
+      router.navigate("/broken")
+      text = body_text
+      assert_equal(true, text.include?("ArgumentError in CptBroken (mount)"))
+      assert_equal(true, text.include?("Page: /broken"))
+    end
+    assert_equal(nil, raised)
+  end
+
+  def test_the_error_page_keeps_the_message_out_of_the_page_in_production
+    lines, raised = with_error_router("production") do |router|
+      router.layout(CptShell) do
+        router.get("/broken", to: CptBroken)
+      end
+      router.navigate("/broken")
+      text = body_text
+      assert_equal(true, text.include?("Something went wrong."))
+      assert_equal(true, text.include?("Reload"))
+      assert_equal(false, text.include?("no such tag"))
+      assert_equal(false, text.include?("CptBroken"))
+    end
+    assert_equal(nil, raised)
+    # The console has it in every environment.
+    assert_equal(["[Funicular] CptBroken (render) raised ArgumentError: no such tag"], lines)
+  end
+
+  def test_an_error_page_of_the_application_and_retry
+    _lines, raised = with_error_router do |router|
+      router.error_page(CptMyErrorPage)
+      router.layout(CptShell) do
+        router.get("/flaky", to: CptFlakyPage)
+      end
+      $cpt_break = true
+      router.navigate("/flaky?x=1")
+      assert_equal("flaky at /flaky?x=1 in CptFlakyPage (render)", text_of("my-error"))
+
+      $cpt_break = false
+      router.retry_page
+      assert_equal(nil, router.page_error)
+      assert_equal("works", text_of("flaky"))
+      assert_equal("shell", text_of("shell"))
+    end
+    assert_equal(nil, raised)
+  ensure
+    $cpt_break = false
+  end
+
+  def test_a_query_change_on_the_error_page_tries_the_page_again
+    _lines, raised = with_error_router do |router|
+      router.get("/flaky", to: CptFlakyPage)
+      $cpt_break = true
+      router.navigate("/flaky?x=1")
+      assert_equal("flaky", router.page_error.message)
+
+      $cpt_break = false
+      router.navigate("/flaky?x=2")
+      assert_equal(nil, router.page_error)
+      assert_equal("works", text_of("flaky"))
+    end
+    assert_equal(nil, raised)
+  ensure
+    $cpt_break = false
+  end
+
+  def test_a_layout_that_raises_goes_on_to_the_caller
+    _lines, raised = with_error_router do |router|
+      router.layout(CptBrokenShell) do
+        router.get("/good", to: CptGoodPage)
+      end
+      router.navigate("/good")
+    end
+    assert_equal("broken layout", raised ? raised.message : nil)
+  end
+
+  def test_the_default_fallback_of_an_error_boundary_in_production
+    define_error_page_components
+    Object.const_set(:CptGuarded, Class.new(Funicular::Component)) unless Object.const_defined?(:CptGuarded)
+    CptGuarded.class_eval do
+      def render
+        component(Funicular::ErrorBoundary) { component(CptBroken) }
+      end
+    end
+    Funicular.env = "production"
+    stderr_of { mount(CptGuarded) }
+    text = body_text
+    assert_equal(true, text.include?("Something went wrong"))
+    assert_equal(false, text.include?("no such tag"))
+  ensure
+    Funicular.env = nil
   end
 
   # The handler runs as a task of its own: give it time to end.

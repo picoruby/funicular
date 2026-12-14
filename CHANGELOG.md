@@ -83,6 +83,10 @@
   when it made no element, `true`, a Symbol, a Hash.
 - `text_node` is a reserved name in a component. A component that defines
   a method with this name raises `DSLCollisionError`.
+- A page that raises in its render or its mount no longer leaves an empty
+  screen. The router puts an error page in its place, and the layouts stay
+  (see `router.error_page` below). An exception of a layout still stops
+  the application.
 - In development, a page with `picoruby_include_tag` raises
   `Funicular::CompileError` while the sources do not compile. The error
   page of Rails shows what mrbc wrote. The page rendered before, and the
@@ -90,10 +94,19 @@
   without the tag and an API response are as before.
 - `Funicular::Compiler` raises `Funicular::CompileError` (a `RuntimeError`,
   with `#output`) when mrbc fails.
+- The default fallback of `Funicular::ErrorBoundary` shows the class and
+  the message of the exception in development only. It showed them in
+  every environment.
 
 ### Added
 
-
+- `router.error_page(MyErrorPage)` sets the component that takes the place
+  of a page that raised. It gets the props `error`, `place` (the component
+  and the phase, `"CellPicker (render)"`), `location` and `retry` (a Proc
+  that mounts the page again). Without the call the router uses
+  `Funicular::ErrorPage`: the exception with a Retry button in
+  development, `Something went wrong.` with a Reload button in the other
+  environments. A navigation to another page removes it.
 - `text_node(value)` puts a text node at its place in a block, for text
   beside an element: `p { strong { "Note" }; text_node " read this" }`.
   The value of a block is its text only when the block makes no element.

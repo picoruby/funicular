@@ -8,7 +8,13 @@ module Funicular
     # instance and gives it new props (see handle_route_change).
     attr_reader :current_search
 
+    # The exception of the page that did not mount, while the error page
+    # is in its place. nil when the page is there.
+    attr_reader :page_error
+
     def initialize(container)
+      @page_error = nil
+      @error_page_class = nil
       @container = container
       @routes = []
       @default_route = nil
@@ -63,6 +69,41 @@ module Funicular
       yield
     ensure
       @layout_stack.pop
+    end
+
+    # The component that takes the place of a page that raised in its
+    # render or its mount. The layouts stay. Without this call it is
+    # Funicular::ErrorPage.
+    #
+    #   router.error_page(MyErrorPage)
+    #
+    # The component gets these props:
+    #   error:    the exception
+    #   place:    "CellPicker (render)", the component it came up in, or nil
+    #   location: the path with its query
+    #   retry:    a Proc that mounts the page again
+    def error_page(component_class)
+      @error_page_class = component_class
+    end
+
+    def error_page_class
+      @error_page_class || Funicular::ErrorPage
+    end
+
+    def error_page_props
+      error = @page_error
+      {
+        error: error,
+        place: error ? Funicular.component_error_place(error) : nil,
+        location: current_location,
+        retry: -> { retry_page }
+      }
+    end
+
+    # Mount the page of the current location again.
+    def retry_page
+      unmount_current_component
+      handle_route_change
     end
 
     def current_component
@@ -236,6 +277,9 @@ module Funicular
         return if update_current_page(route, params, path, search)
       end
 
+      # A navigation is a new try: the error page of the last one goes.
+      @page_error = nil
+
       return render_with_layouts(route, params, path, hydrate_now, search) unless route[:layouts].empty?
 
       # Unmount current component
@@ -264,7 +308,24 @@ module Funicular
         end
       end
 
-      @current_component.mount(@container)
+      begin
+        @current_component.mount(@container)
+      rescue => e
+        mount_error_page(e)
+      end
+    end
+
+    # The page raised in its render or its mount: the error page takes
+    # its place. The exception is reported already, with its component
+    # (Funicular.report_component_error). An exception of the error page
+    # itself goes on to the caller.
+    def mount_error_page(error)
+      @page_error = error
+      @container[:innerHTML] = ''
+      page = error_page_class.new(error_page_props)
+      page.runtime = @runtime
+      @current_component = page
+      page.mount(@container)
     end
 
     # A navigation on the same path with another query. A bare page keeps
@@ -274,6 +335,9 @@ module Funicular
     # outlet keeps the page (see Component#outlet). False when no page
     # is mounted to update: the caller mounts one.
     def update_current_page(route, params, path, search)
+      # The error page is there, not the page: the caller mounts the page.
+      return false if @page_error
+
       unless route[:layouts].empty?
         layout_root = @layout_root
         return false unless layout_root && layout_root.mounted
@@ -313,14 +377,40 @@ module Funicular
       @current_route = [route[:component], params]
       @current_layouts = layouts
 
-      if layout_root && reusable
-        layout_root.patch(__route__: "#{path}#{search}")
-      else
-        layout_root = layouts.first.new
-        layout_root.runtime = @runtime
-        @layout_root = layout_root
-        layout_root.mount(@container)
+      begin
+        if layout_root && reusable
+          layout_root.patch(__route__: "#{path}#{search}")
+        else
+          layout_root = layouts.first.new
+          layout_root.runtime = @runtime
+          @layout_root = layout_root
+          layout_root.mount(@container)
+        end
+      rescue => e
+        # The second failure is one of a layout or of the error page:
+        # nothing is left to show.
+        raise e if @page_error
+        mount_layouts_with_error_page(e, layouts)
       end
+    end
+
+    # The layouts mount again, and outlet puts the error page in the place
+    # of the page (see Component#outlet). The chain that raised is in an
+    # unknown state (a patch stopped in the middle), so it is not used
+    # again.
+    def mount_layouts_with_error_page(error, layouts)
+      @page_error = error
+      failed = @layout_root
+      begin
+        failed.unmount if failed && failed.mounted
+      rescue
+        nil
+      end
+      @container[:innerHTML] = ''
+      layout_root = layouts.first.new
+      layout_root.runtime = @runtime
+      @layout_root = layout_root
+      layout_root.mount(@container)
     end
 
     def find_component_instance(vnode, component_class)
