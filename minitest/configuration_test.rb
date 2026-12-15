@@ -114,6 +114,28 @@ class ConfigurationTest < Minitest::Test
     assert_equal "chat_app", @config.application_id
   end
 
+  def test_replica_version_defaults_to_nil
+    assert_nil @config.replica_version
+  end
+
+  def test_replica_version_is_canonicalized_with_to_s
+    @config.replica_version = 2
+    assert_equal "2", @config.replica_version
+    @config.replica_version = "2026-12-15"
+    assert_equal "2026-12-15", @config.replica_version
+    @config.replica_version = nil
+    assert_nil @config.replica_version
+  end
+
+  def test_replica_version_rejects_other_values
+    error = assert_raises(ArgumentError) { @config.replica_version = "" }
+    assert_includes error.message, "replica_version"
+    error = assert_raises(ArgumentError) { @config.replica_version = :two }
+    assert_includes error.message, "replica_version"
+    error = assert_raises(ArgumentError) { @config.replica_version = 1.5 }
+    assert_includes error.message, "replica_version"
+  end
+
   def test_user_key_must_be_callable
     error = assert_raises(ArgumentError) { @config.user_key = "not callable" }
     assert_includes error.message, "callable"

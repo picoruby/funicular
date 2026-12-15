@@ -316,7 +316,12 @@ are:
   `replica_apply_fetch` under the path of `all`. `DB::REPLICA_FORMAT`
   is the first element of the fingerprint: raise it when rows of an
   older snapshot do not fit a new rule, and the boot rebuilds the
-  replica once. A delete is always safe: a 304 for an entry
+  replica once. The third element is `DB.replica_version`, the
+  `config.replica_version` of the app: `picoruby_include_tag` emits
+  it as `data-funicular-replica-version`, and the boot sets it from
+  the page metadata before it builds the tables. The tables stay the
+  second element, so `stale_replica_tables` reads a stored
+  fingerprint of both formats. A delete is always safe: a 304 for an entry
   with a missing row is sent again without the condition. A crash thus
   needs no recovery protocol; the next GET of each path converges.
 - watch, v1: the block must return a Relation (else a helpful raise); the

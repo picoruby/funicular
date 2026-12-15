@@ -391,6 +391,13 @@ class BootBarrierTest < Picotest::Test
     assert_equal(true, meta[:user_key_configured])
     assert_equal(false, meta[:anonymous_only])
     assert_equal("e9", meta[:epoch])
+    assert_nil(meta[:replica_version])
+    JS.global.eval(
+      "globalThis.document = { querySelector: (s) => ({ dataset: {" \
+      "  funicularApplicationId: 'meta_app'," \
+      "  funicularAnonymousOnly: 'true'," \
+      "  funicularReplicaVersion: '7' } }) }")
+    assert_equal("7", Funicular::DB.read_page_metadata[:replica_version])
     # No opt-in tag on the page means that the subsystem is disabled.
     JS.global.eval(
       "globalThis.document = { querySelector: (s) => null }")

@@ -25,6 +25,7 @@ module Funicular
         funicular_user_key_configured
         funicular_anonymous_only
         funicular_epoch
+        funicular_replica_version
       ].freeze
 
       # Minimal CSS the gem ships for class names it emits itself (e.g.
@@ -189,6 +190,7 @@ module Funicular
           funicular_application_id: config.application_id,
         }
         meta[:funicular_anonymous_only] = "true" if config.anonymous_only
+        meta[:funicular_replica_version] = config.replica_version if config.replica_version
         # ONE resolver evaluation feeds both the page attribute and the
         # epoch identity below: two evaluations could disagree
         # mid-transition and stamp one user's epoch onto another

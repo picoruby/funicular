@@ -405,6 +405,44 @@ class BootTest < Picotest::Test
     store
   end
 
+  # config.replica_version: another value in the page metadata drops the
+  # replica once, and the local database stays.
+  def test_another_replica_version_drops_the_replica_and_keeps_the_local_data
+    $boot_store = FakeStore.new
+    boot([BootDraft, BootNote], META.merge(replica_version: "1"))
+    BootDraft.local_create(title: "kept")
+    Funicular::DB.replica_upsert(BootNote.replica_db, BootNote,
+                                 { "id" => 1, "body" => "copy" })
+    assert_equal(true, Funicular::DB.flush)
+    store = $boot_store
+
+    # The same version: the replica is there after a reload.
+    Funicular::DB.__reset_boot
+    Funicular::DB.__set_boot_state(:unbooted)
+    $boot_store = store
+    assert_equal(true, boot([BootDraft, BootNote], META.merge(replica_version: "1")))
+    assert_equal("1", Funicular::DB.replica_version)
+    assert_equal(1, BootNote.local.count)
+
+    # Another version: the replica is empty, the draft is not.
+    Funicular::DB.__reset_boot
+    Funicular::DB.__set_boot_state(:unbooted)
+    $boot_store = store
+    assert_equal(true, boot([BootDraft, BootNote], META.merge(replica_version: "2")))
+    assert_equal(0, BootNote.local.count)
+    assert_equal("kept", BootDraft.first.title)
+
+    # The rebuilt replica is persisted, so the next boot keeps its rows.
+    Funicular::DB.replica_upsert(BootNote.replica_db, BootNote,
+                                 { "id" => 2, "body" => "new" })
+    assert_equal(true, Funicular::DB.flush)
+    Funicular::DB.__reset_boot
+    Funicular::DB.__set_boot_state(:unbooted)
+    $boot_store = store
+    assert_equal(true, boot([BootDraft, BootNote], META.merge(replica_version: "2")))
+    assert_equal(1, BootNote.local.count)
+  end
+
   def test_a_replica_snapshot_that_is_not_a_database_is_discarded
     store = persisted_store(FakeStore.new)
     store.data[replica_key] = Base64.encode64("this is not a database")

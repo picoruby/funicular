@@ -32,4 +32,6 @@ Rails.autoloaders.main.ignore(Rails.root.join("app/funicular"))
 #   }
 #   # or, for apps that genuinely have no users:
 #   # config.anonymous_only = true
+#   # Change this value to make every client drop its replica one time:
+#   # config.replica_version = "1"
 # end

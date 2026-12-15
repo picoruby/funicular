@@ -136,6 +136,33 @@ class PicorubyHelperTest < Minitest::Test
     assert_includes html, 'data-funicular-anonymous-only="true"'
   end
 
+  def test_include_tag_embeds_the_replica_version
+    @config.local_database = true
+    @config.anonymous_only = true
+    html = @view.picoruby_include_tag(source: :local_dist, base_styles: false)
+    refute_includes html, "data-funicular-replica-version"
+
+    @config.replica_version = 3
+    html = @view.picoruby_include_tag(source: :local_dist, base_styles: false)
+    assert_includes html, 'data-funicular-replica-version="3"'
+  end
+
+  def test_disabled_include_tag_omits_the_replica_version
+    @config.replica_version = 3
+    html = @view.picoruby_include_tag(source: :local_dist, base_styles: false)
+    refute_includes html, "data-funicular-replica-version"
+  end
+
+  def test_the_replica_version_of_the_caller_does_not_replace_the_one_of_the_config
+    @config.local_database = true
+    @config.anonymous_only = true
+    @config.replica_version = 3
+    html = @view.picoruby_include_tag(source: :local_dist, base_styles: false,
+                                      data_funicular_replica_version: "9")
+    assert_includes html, 'data-funicular-replica-version="3"'
+    refute_includes html, 'data-funicular-replica-version="9"'
+  end
+
   def test_enabled_include_tag_requires_an_identity_declaration
     @config.local_database = true
     error = assert_raises(ArgumentError) do

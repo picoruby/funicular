@@ -288,6 +288,10 @@
 - The console says when a page runs `volatile` because the Web Locks API is
   unavailable. A page of plain HTTP on a host other than `localhost` is the
   usual cause: the browser gives the API only to a secure context.
+- `config.replica_version`: change the value, and each client rebuilds its
+  replica empty one time, at its next boot. Use it when the schema is the
+  same and the rows are unfit all the same: a wrong `ETag` kept old values,
+  or a column changed its meaning. The `storage :local` data stays.
 - `HTTP::Response#etag`, `#not_modified?`, `#no_store?`, and
   `HTTP.get(url, headers:)`.
 - `Funicular::Model::Errors.from_hash` and `Errors#to_s`.

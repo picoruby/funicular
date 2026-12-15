@@ -245,6 +245,45 @@ the upgrade rebuilds the replica one time. Funicular 0.6.0 does this: a
 replica of an older release has rows that no path lists (see "Rows that the
 server deleted").
 
+#### `config.replica_version`
+
+Some changes make the rows of a replica unfit and leave the schema as it
+is. Examples:
+
+- A wrong `ETag` kept old values in the replicas (see "Conditional GET").
+- A column keeps its name and its type, and its meaning changes.
+- Rows that no path lists accumulate.
+
+Set `config.replica_version` on the server for these cases:
+
+```ruby
+# config/initializers/funicular.rb
+Funicular.configure do |config|
+  config.replica_version = "2026-12-15"
+end
+```
+
+The value is a part of the fingerprint. Change it, and each client rebuilds
+its replica empty one time, at its next boot. The value is a String or an
+Integer. The client compares it for equality only, so an earlier value has
+the same effect as a new one. The default is `nil`.
+
+The `storage :local` data stays. Do not change `application_id` to drop a
+replica: that also hides the local data of each user.
+
+The client reads the value at its boot only:
+
+- A tab that stays open keeps its replica until a reload.
+- While an old tab is the writer, a new tab rebuilds its replica in memory
+  at each boot. The snapshot of the new version is saved after the old tab
+  closes.
+- During a rolling deploy, a reload can rebuild the replica more than one
+  time. The only cost is an empty first paint.
+
+`replica_version` does not erase data for security. An open tab and the
+snapshot in IndexedDB keep the rows until the next boot. Use `wipe` or the
+session epoch for that.
+
 ### `refresh` -- how replica data stays fresh
 
 v1 ships exactly one policy, and it is the default, so you never write this
@@ -292,6 +331,14 @@ If you cannot name every source of the response, do not call `stale?`.
 The model never remembers a response with `Cache-Control: no-store`.
 Ephemeral models and apps without the local database keep the
 unconditional GET.
+
+The browser has an HTTP cache of its own. When the model sends a GET
+without `If-None-Match`, the browser can add that header itself. The
+Network tab then shows a 304, and the model gets the cached body as a 200.
+So a 304 in the Network tab does not tell that the replica answered. Select
+"Disable cache" in DevTools to see the requests of the model alone. In
+development, the console line `[Funicular::HTTP] GET /posts 304 -> replica`
+shows only when the model itself got the 304.
 
 The rows that answer a 304 are shared. The response of another path, of a
 `create` or of an `update` writes the same row when it has the same id.

@@ -294,6 +294,9 @@ module Funicular
     META_TABLE: String
     REPLICA_FINGERPRINT_KEY: String
     REPLICA_FORMAT: String
+    self.@replica_version: String?
+    def self.replica_version: () -> String?
+    def self.__set_replica_version: (untyped value) -> nil
     self.@reserved_column_names: Array[Symbol]?
 
     def self.validate_identifier: (untyped name) -> String

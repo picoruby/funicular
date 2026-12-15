@@ -27,6 +27,7 @@ module Funicular
 
     attr_reader :development_source, :test_source, :production_source
     attr_reader :application_id, :user_key, :anonymous_only, :local_database
+    attr_reader :replica_version
     attr_writer :cdn_version
 
     def initialize
@@ -38,6 +39,29 @@ module Funicular
       @user_key           = nil
       @anonymous_only     = false
       @local_database     = false
+      @replica_version    = nil
+    end
+
+    # Change this value to make every client drop its replica one time,
+    # at its next boot, when the schema is the same and the rows are
+    # unfit all the same: a wrong ETag sent old values, or a column
+    # changed its meaning. The client compares the value for equality
+    # only, so any other value does it. The `storage :local` data stays.
+    # A String or an Integer; nil (the default) is no version.
+    def replica_version=(value)
+      if value.nil?
+        @replica_version = nil
+        return
+      end
+      unless value.is_a?(String) || value.is_a?(Integer)
+        raise ArgumentError,
+              "Funicular replica_version must be a String or an Integer"
+      end
+      version = value.to_s
+      if version.empty?
+        raise ArgumentError, "Funicular replica_version cannot be empty"
+      end
+      @replica_version = version
     end
 
     # The SQLite/IndexedDB subsystem is deliberately opt-in. A plain

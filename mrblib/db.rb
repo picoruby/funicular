@@ -2399,6 +2399,9 @@ module Funicular
           user_key_configured: d.funicularUserKeyConfigured === "true",
           anonymous_only: d.funicularAnonymousOnly === "true",
           epoch: (d.funicularEpoch === undefined) ? null : d.funicularEpoch,
+          replica_version:
+            (d.funicularReplicaVersion === undefined)
+              ? null : d.funicularReplicaVersion,
         });
       })()
     FUNICULAR_META_JS
@@ -2417,6 +2420,7 @@ module Funicular
         user_key_configured: !!data["user_key_configured"],
         anonymous_only: !!data["anonymous_only"],
         epoch: data["epoch"],
+        replica_version: data["replica_version"],
       }
     end
 
@@ -2578,6 +2582,8 @@ module Funicular
           anonymous_only: !!metadata_value(metadata, :anonymous_only, false))
         __set_snapshot_identity(identity)
         @session_epoch = metadata_value(metadata, :epoch, nil)
+        __set_replica_version(
+          metadata_value(metadata, :replica_version, nil))
         # A mismatch detected before the boot even started (the schema
         # barrier latches the epoch first) must not boot a stale page.
         ensure_boot_not_terminated
@@ -2916,6 +2922,7 @@ module Funicular
       @replica_handle = nil
       @schema_lockdown = nil
       @session_epoch = nil
+      @replica_version = nil
       @page_metadata = nil
       @page_metadata_latched = false
       @local_database_enabled = false
@@ -2948,7 +2955,29 @@ module Funicular
     #   v2: a path lists the rows that a GET wrote ("list:" entries). A
     #       v1 snapshot has rows that no path lists, and a fetch cannot
     #       remove such a row.
-    REPLICA_FORMAT = "v2"
+    #   v3: the fingerprint has a third element, the replica version of
+    #       the app.
+    REPLICA_FORMAT = "v3"
+
+    # The replica version of the app (config.replica_version on the
+    # server), the third element of the fingerprint. The app changes it
+    # to make every client drop its replica once, at the next boot, when
+    # the schema is the same and the rows are unfit all the same: a wrong
+    # ETag sent old values, or a column changed its meaning. nil when the
+    # app does not set one. The boot sets it from the page metadata, and
+    # wipe builds the tables with the same value.
+    def self.replica_version
+      @replica_version
+    end
+
+    # Framework and test use. The value is compared as a String, so 2 and
+    # "2" are one version. An empty value is no version.
+    def self.__set_replica_version(value)
+      # @type var version: String
+      version = value.nil? ? "" : value.to_s
+      @replica_version = version.empty? ? nil : version
+      nil
+    end
 
     # CREATE TABLE for one replica model. The id column type follows the
     # server (:integer -> INTEGER, anything else -> TEXT for UUIDs); a
@@ -3006,7 +3035,9 @@ module Funicular
       # sort is deterministic down to the column definitions without a
       # comparator block.
       tables.sort!
-      JSON.generate([REPLICA_FORMAT, tables])
+      # The tables stay the second element: stale_replica_tables reads
+      # them from a stored fingerprint of this format and of v2.
+      JSON.generate([REPLICA_FORMAT, tables, replica_version])
     end
 
     # Bring the replica database to the declared schema. A matching

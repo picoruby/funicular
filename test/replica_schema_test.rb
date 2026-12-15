@@ -195,13 +195,83 @@ class ReplicaSchemaTest < Picotest::Test
     current = Funicular::DB.canonical_replica_schema([RepPost])
     assert_equal(false, Funicular::DB.build_replica_tables($rep_db, [RepPost]))
     older = JSON.parse(current)
-    assert_equal("v2", older[0])
-    older[0] = "v1"
+    assert_equal("v3", older[0])
+    older[0] = "v2"
     Funicular::DB.store_meta($rep_db, "replica_fingerprint", JSON.generate(older))
     assert_equal(true, Funicular::DB.build_replica_tables($rep_db, [RepPost]))
     assert_equal([[0]], $rep_db.execute("SELECT COUNT(*) FROM rep_posts"))
     assert_nil(Funicular::DB.read_meta($rep_db, "http:rep_posts:/rep_posts"))
     assert_equal(current, Funicular::DB.read_meta($rep_db, "replica_fingerprint"))
+  end
+
+  # ---- the replica version of the app ----
+
+  def replica_with_one_row
+    Funicular::DB.build_replica_tables($rep_db, [RepPost])
+    Funicular::DB.replica_apply_fetch($rep_db, RepPost, "/rep_posts",
+                                      [{ "id" => 1, "title" => "old" }])
+    Funicular::DB.store_meta($rep_db, "http:rep_posts:/rep_posts", "{}")
+  end
+
+  def test_another_replica_version_rebuilds_the_replica
+    Funicular::DB.__set_replica_version("1")
+    replica_with_one_row
+    Funicular::DB.__set_replica_version("2")
+    assert_equal(true, Funicular::DB.build_replica_tables($rep_db, [RepPost]))
+    assert_equal([[0]], $rep_db.execute("SELECT COUNT(*) FROM rep_posts"))
+    assert_nil(Funicular::DB.read_meta($rep_db, "http:rep_posts:/rep_posts"))
+    assert_nil(Funicular::DB.read_meta($rep_db, "list:rep_posts:/rep_posts"))
+    # The new version is stored: the next boot keeps the rows.
+    assert_equal(false, Funicular::DB.build_replica_tables($rep_db, [RepPost]))
+  ensure
+    Funicular::DB.__set_replica_version(nil)
+  end
+
+  def test_the_same_replica_version_keeps_the_replica
+    Funicular::DB.__set_replica_version("1")
+    replica_with_one_row
+    # An Integer and a String are one version.
+    Funicular::DB.__set_replica_version(1)
+    assert_equal(false, Funicular::DB.build_replica_tables($rep_db, [RepPost]))
+    assert_equal([[1]], $rep_db.execute("SELECT COUNT(*) FROM rep_posts"))
+  ensure
+    Funicular::DB.__set_replica_version(nil)
+  end
+
+  def test_a_first_replica_version_rebuilds_the_replica
+    replica_with_one_row
+    Funicular::DB.__set_replica_version("1")
+    assert_equal(true, Funicular::DB.build_replica_tables($rep_db, [RepPost]))
+    assert_equal([[0]], $rep_db.execute("SELECT COUNT(*) FROM rep_posts"))
+  ensure
+    Funicular::DB.__set_replica_version(nil)
+  end
+
+  def test_a_removed_replica_version_rebuilds_the_replica
+    Funicular::DB.__set_replica_version("1")
+    replica_with_one_row
+    Funicular::DB.__set_replica_version(nil)
+    assert_equal(true, Funicular::DB.build_replica_tables($rep_db, [RepPost]))
+    assert_equal([[0]], $rep_db.execute("SELECT COUNT(*) FROM rep_posts"))
+  end
+
+  def test_an_empty_replica_version_is_no_version
+    Funicular::DB.__set_replica_version("")
+    assert_nil(Funicular::DB.replica_version)
+  end
+
+  # A model that the new code removed leaves no table behind, with the
+  # version in the fingerprint too.
+  def test_another_replica_version_drops_the_table_of_a_removed_model
+    Funicular::DB.__set_replica_version("1")
+    Funicular::DB.build_replica_tables($rep_db, [RepPost, RepNote])
+    Funicular::DB.__set_replica_version("2")
+    Funicular::DB.build_replica_tables($rep_db, [RepPost])
+    tables = $rep_db.execute(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'rep_notes'")
+    assert_equal([], tables)
+  ensure
+    Funicular::DB.__set_replica_version(nil)
   end
 
   def test_fingerprint_ignores_model_order
