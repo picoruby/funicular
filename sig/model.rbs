@@ -95,7 +95,7 @@ module Funicular
     def self.__write_through_delete: (untyped id) -> void
     def self.__write_count: () -> Integer
     def self.__note_write: () -> Integer
-    def self.absorb: (Array[untyped]? rows) -> nil
+    def self.absorb: (Array[untyped]? rows, ?Hash[untyped, untyped]? params, ?endpoint_name: String, **untyped rest) -> nil
 
     # Unified callback contract (0.5.0): every REST callback is
     # (result, error). On success `result` is the payload and `error` is
@@ -128,6 +128,8 @@ module Funicular
     LISTING_PREFIX: String
     def self.__apply_fetch: (String path, Array[untyped] rows) -> void
     def self.__path_gone: (String path, untyped id) -> void
+    def self.__join_listing: (String path, untyped id) -> void
+    def self.__collection_path: (Hash[untyped, untyped]? params, Hash[untyped, untyped] rest, String endpoint_name, String context) -> String
     def self.__delete_record: (String path, untyped id) ?{ (bool? success, untyped error) -> void } -> untyped
 
     def self.all: (?Hash[untyped, untyped] params, ?endpoint_name: String) ?{ (Array[Model]? instances, untyped error) -> void } -> untyped

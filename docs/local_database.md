@@ -239,6 +239,12 @@ When the fingerprint mismatches, tables are dropped and recreated -- and the
 rebuilt replica starts EMPTY. The framework still never issues implicit
 HTTP: rows reappear at your app's next explicit fetch.
 
+The fingerprint also has the format of the replica. A release that changes
+how the replica keeps its rows raises the format, and the first boot after
+the upgrade rebuilds the replica one time. Funicular 0.6.0 does this: a
+replica of an older release has rows that no path lists (see "Rows that the
+server deleted").
+
 ### `refresh` -- how replica data stays fresh
 
 v1 ships exactly one policy, and it is the default, so you never write this
@@ -288,10 +294,29 @@ other path of the model lists it, the model deletes the row.
 The replica thus holds these rows, and no others:
 
 - the rows that the last response of each path listed
-- the rows that a `create`, an `update` or `absorb` wrote
+- the rows that a `create`, an `update` or an `absorb` without params wrote
 
 A 304 changes nothing. The upsert and the delete of one response are one
 transaction and one change event.
+
+A row of a `create` joins the path of its POST. `Comment.create(post_id: 3,
+..)` posts to `/posts/3/comments`, and that collection has the row now. When
+the app fetched this path before, the path lists the new row, and the `ETag`
+of the path ends. The next `Comment.all(post_id: 3)` is thus unconditional,
+and it removes the row when the server deleted it meanwhile. A path that the
+app did not fetch gets no entry.
+
+A row that no path lists stays until one of these events:
+
+- a GET lists it, and a later response of that path does not
+- a `find`, a `reload` or an `update` of it gets 404 or 410
+- a `destroy` of it succeeds
+
+Such rows are these:
+
+- the row of a `create` whose path the app did not fetch
+- the row of an `update` that no GET wrote before
+- the rows of an `absorb` without params
 
 The rule has one side effect. A row that moved to a path the app did not
 fetch again (the next page, another filter) leaves the replica until the
@@ -1190,6 +1215,21 @@ fetched collection would (one transaction, one change event), so a `watch`
 or `on_change` started right after reads the server-rendered rows instead
 of an empty table. The rows must carry the attributes the replica columns
 expect (`id` included). `absorb` is a no-op without a replica.
+
+Without params, `absorb` only writes the rows. A row of an earlier visit
+that the server deleted since then stays in the replica. Give `absorb` the
+params of `all` to make the rows the response of that path:
+
+```ruby
+Comment.absorb(state[:comments], post_id: 3)   # as Comment.all(post_id: 3)
+Post.absorb(state[:posts], {})                 # as Post.all
+```
+
+The path then lists the rows, and a row that the path listed before and
+does not list now leaves the replica. An empty Hash names the index without
+params. An empty Array is a response with no rows. Give params only when
+the page holds every row that `all` answers for them: a page with the first
+ten rows of a longer list removes the others from the replica.
 
 ## Configuration
 

@@ -293,6 +293,7 @@ module Funicular
     SQL_TYPES: Hash[Symbol, String]
     META_TABLE: String
     REPLICA_FINGERPRINT_KEY: String
+    REPLICA_FORMAT: String
     self.@reserved_column_names: Array[Symbol]?
 
     def self.validate_identifier: (untyped name) -> String
@@ -323,6 +324,7 @@ module Funicular
     def self.listing_prefix: (untyped model) -> String
     def self.replica_apply_fetch: (untyped db, untyped model, String path, Array[untyped] rows) -> bool
     def self.replica_path_gone: (untyped db, untyped model, String path, ?untyped id) -> bool
+    def self.replica_join_listing: (untyped db, untyped model, String path, untyped id) -> bool
     private def self.replica_delete_row: (untyped db, untyped model, untyped id) -> bool
     private def self.parse_listing: (untyped raw) -> Array[untyped]
     private def self.reconcile_listing: (untyped db, untyped model, String path, Array[untyped]? ids) -> Integer

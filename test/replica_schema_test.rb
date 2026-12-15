@@ -186,6 +186,24 @@ class ReplicaSchemaTest < Picotest::Test
     assert_equal("3", Funicular::DB.read_meta($rep_db, "table_version:mig_x"))
   end
 
+  # A snapshot of an older format has rows that no path lists, and a
+  # fetch cannot remove such a row. The boot drops them once.
+  def test_a_fingerprint_of_an_older_format_rebuilds_the_replica
+    Funicular::DB.build_replica_tables($rep_db, [RepPost])
+    Funicular::DB.replica_upsert($rep_db, RepPost, { "id" => 1, "title" => "old" })
+    Funicular::DB.store_meta($rep_db, "http:rep_posts:/rep_posts", "{}")
+    current = Funicular::DB.canonical_replica_schema([RepPost])
+    assert_equal(false, Funicular::DB.build_replica_tables($rep_db, [RepPost]))
+    older = JSON.parse(current)
+    assert_equal("v2", older[0])
+    older[0] = "v1"
+    Funicular::DB.store_meta($rep_db, "replica_fingerprint", JSON.generate(older))
+    assert_equal(true, Funicular::DB.build_replica_tables($rep_db, [RepPost]))
+    assert_equal([[0]], $rep_db.execute("SELECT COUNT(*) FROM rep_posts"))
+    assert_nil(Funicular::DB.read_meta($rep_db, "http:rep_posts:/rep_posts"))
+    assert_equal(current, Funicular::DB.read_meta($rep_db, "replica_fingerprint"))
+  end
+
   def test_fingerprint_ignores_model_order
     assert_equal(Funicular::DB.canonical_replica_schema([RepPost, RepNote]),
                  Funicular::DB.canonical_replica_schema([RepNote, RepPost]))

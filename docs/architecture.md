@@ -310,7 +310,13 @@ are:
   ends). `DB.replica_apply_fetch` upserts the rows, stores the ids and
   deletes each id that the path listed before and that no `list:` entry
   of the table lists now, in one transaction. A 404/410 GET goes through
-  `DB.replica_path_gone`. A delete is always safe: a 304 for an entry
+  `DB.replica_path_gone`. A create appends its row to the entry of its
+  POST path when that entry exists, and deletes the ETag entry of the
+  path (`DB.replica_join_listing`). `absorb` with params goes through
+  `replica_apply_fetch` under the path of `all`. `DB::REPLICA_FORMAT`
+  is the first element of the fingerprint: raise it when rows of an
+  older snapshot do not fit a new rule, and the boot rebuilds the
+  replica once. A delete is always safe: a 304 for an entry
   with a missing row is sent again without the condition. A crash thus
   needs no recovery protocol; the next GET of each path converges.
 - watch, v1: the block must return a Relation (else a helpful raise); the

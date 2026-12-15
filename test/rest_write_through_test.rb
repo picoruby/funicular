@@ -656,11 +656,13 @@ class RestWriteThroughTest < Picotest::Test
     assert_equal([0, 2, 3], post_ids)
   end
 
-  def test_a_row_of_a_write_or_of_absorb_is_not_dropped
-    $wt_response = ok([{ "id" => 1, "title" => "a" }])
-    WtPost.all { |r, e| }
+  # A row that no path lists: a create before the first fetch of its
+  # path, and an absorb without params.
+  def test_a_row_that_no_path_lists_is_not_dropped
     $wt_response = ok({ "id" => 8, "title" => "created" })
     WtPost.create(title: "created") { |r, e| }
+    $wt_response = ok([{ "id" => 1, "title" => "a" }])
+    WtPost.all { |r, e| }
     WtPost.absorb([{ "id" => 9, "title" => "seeded" }])
     $wt_response = ok([{ "id" => 1, "title" => "a" }])
     WtPost.all { |r, e| }
@@ -723,7 +725,8 @@ class RestWriteThroughTest < Picotest::Test
     WtPost.create(title: "c") { |r, e| }
     $wt_held[1].call(ok([{ "id" => 1, "title" => "a" }]))
     assert_equal([1, 2, 3], post_ids)
-    assert_equal([1, 2], listed("/wt_posts"))
+    # The created row joined the path. No response of a GET changed it.
+    assert_equal([1, 2, 3], listed("/wt_posts"))
   end
 
   def test_find_with_404_or_410_deletes_the_replica_row
@@ -805,6 +808,84 @@ class RestWriteThroughTest < Picotest::Test
     $wt_response = Funicular::HTTP::Response.new(422, { "errors" => { "title" => ["is bad"] } })
     post.update(title: "y") { |updated, error| }
     assert_equal([4], post_ids)
+  end
+
+  # ---- a row of a create, and the path of its POST ----
+
+  # The index and a create, then the server deletes the new row in
+  # another way. The index is as it was before the create: without the
+  # rule, its old ETag gets a 304 and the row stays for good.
+  def test_a_created_row_joins_the_path_of_its_post_and_ends_the_etag
+    $wt_response = tagged([{ "id" => 1, "title" => "a" }], "\"v1\"")
+    WtPost.all { |r, e| }
+    $wt_response = ok({ "id" => 8, "title" => "created" })
+    WtPost.create(title: "created") { |r, e| }
+    assert_equal([1, 8], listed("/wt_posts"))
+    assert_nil(etag_of("/wt_posts"))
+
+    $wt_response = tagged([{ "id" => 1, "title" => "a" }], "\"v1\"")
+    WtPost.all { |r, e| }
+    assert_nil($wt_headers.last)
+    assert_equal([1], post_ids)
+  end
+
+  def test_a_created_row_joins_no_path_that_the_app_did_not_fetch
+    $wt_response = tagged([{ "id" => 1, "title" => "a" }], "\"p1\"")
+    WtPost.all(page: 1) { |r, e| }
+    $wt_response = ok({ "id" => 8, "title" => "created" })
+    WtPost.create(title: "created") { |r, e| }
+    assert_nil(listed("/wt_posts"))
+    assert_equal("\"p1\"", etag_of("/wt_posts?page=1"))
+    assert_equal([1, 8], post_ids)
+  end
+
+  def test_a_row_created_twice_is_listed_once
+    $wt_response = ok([{ "id" => 1, "title" => "a" }])
+    WtPost.all { |r, e| }
+    $wt_response = ok({ "id" => 1, "title" => "a" })
+    WtPost.create(title: "a") { |r, e| }
+    assert_equal([1], listed("/wt_posts"))
+  end
+
+  # ---- absorb as the response of a path ----
+
+  def test_absorb_with_params_is_the_response_of_that_path
+    $wt_response = ok([{ "id" => 1, "title" => "a" }, { "id" => 9, "title" => "gone" }])
+    WtPost.all(tab: "a") { |r, e| }
+    $wt_notified = 0
+    WtPost.absorb([{ "id" => 1, "title" => "a" }, { "id" => 2, "title" => "b" }], tab: "a")
+    assert_equal([1, 2], post_ids)
+    assert_equal([1, 2], listed("/wt_posts?tab=a"))
+    assert_equal(1, $wt_notified)
+    assert_equal(1, $wt_calls.size)
+    # No rows is a response too.
+    WtPost.absorb([], tab: "a")
+    assert_equal([], post_ids)
+    # nil is nothing to absorb.
+    WtPost.absorb([{ "id" => 1, "title" => "a" }], tab: "a")
+    WtPost.absorb(nil, tab: "a")
+    assert_equal([1], post_ids)
+  end
+
+  def test_absorb_with_an_empty_hash_is_the_whole_index
+    $wt_response = ok([{ "id" => 1, "title" => "a" }, { "id" => 9, "title" => "gone" }])
+    WtPost.all { |r, e| }
+    WtPost.absorb([{ "id" => 1, "title" => "a" }], {})
+    assert_equal([1], post_ids)
+  end
+
+  def test_absorb_without_params_removes_no_row
+    $wt_response = ok([{ "id" => 1, "title" => "a" }, { "id" => 9, "title" => "kept" }])
+    WtPost.all { |r, e| }
+    WtPost.absorb([{ "id" => 1, "title" => "a" }])
+    assert_equal([1, 9], post_ids)
+    assert_equal([1, 9], listed("/wt_posts"))
+  end
+
+  def test_absorb_with_params_is_a_noop_without_a_replica
+    WtSession.absorb([{ "id" => 3 }], tab: "a")
+    WtBare.absorb([{ "id" => 3 }], {})
+    assert_equal(0, $wt_calls.size)
   end
 
   def test_a_new_schema_ends_the_ids_of_the_paths

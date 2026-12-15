@@ -1,7 +1,7 @@
 class ArgumentError StandardError
 class Array Object
 class Base16 Object
-class Base64 Object
+module Base64
 class BasicObject
 module Benchmark
 class Binding Object

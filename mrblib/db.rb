@@ -2637,13 +2637,16 @@ module Funicular
       # snapshot (two models with one table name, say). It fails the
       # boot.
       private def restore_replica(replica_db, replica_models)
+        # Without a snapshot, a failure below is not a matter of the
+        # snapshot either, and it fails the boot at once.
+        restored = true
         begin
-          restore_snapshot(:replica)
+          restored = restore_snapshot(:replica)
           ensure_boot_not_terminated
           build_replica_tables(replica_db, replica_models)
           return replica_db
         rescue => e
-          raise e if session_terminated?
+          raise e if session_terminated? || !restored
           puts "[Funicular] the replica snapshot cannot be used; this " \
                "page starts with an empty replica: " \
                "#{e.class}: #{e.message}"
@@ -2928,6 +2931,15 @@ module Funicular
 
     REPLICA_FINGERPRINT_KEY = "replica_fingerprint"
 
+    # The format of the replica, the first element of the fingerprint.
+    # Raise it when a change makes the rows of an older snapshot unfit:
+    # the boot then drops every replica table once, and the app
+    # fetches the rows again.
+    #   v2: a path lists the rows that a GET wrote ("list:" entries). A
+    #       v1 snapshot has rows that no path lists, and a fetch cannot
+    #       remove such a row.
+    REPLICA_FORMAT = "v2"
+
     # CREATE TABLE for one replica model. The id column type follows the
     # server (:integer -> INTEGER, anything else -> TEXT for UUIDs); a
     # schema without an id cannot be mirrored by row identity.
@@ -2984,7 +2996,7 @@ module Funicular
       # sort is deterministic down to the column definitions without a
       # comparator block.
       tables.sort!
-      JSON.generate(["v1", tables])
+      JSON.generate([REPLICA_FORMAT, tables])
     end
 
     # Bring the replica database to the declared schema. A matching
@@ -3261,7 +3273,9 @@ module Funicular
     # goes.
     #
     # The replica thus holds the rows that the last response of each
-    # path listed, and the rows that a write or absorb put there. A row
+    # path listed, and the rows that a write or an absorb without
+    # params put there. A row of a create joins the path of its POST
+    # (replica_join_listing). A row
     # that moved to a path not fetched again (the next page) goes too,
     # until that path is fetched: a row that is absent is an ordinary
     # state of a cache, and a row that the server does not have is not.
@@ -3296,6 +3310,29 @@ module Funicular
         removed = reconcile_listing(db, model, path, ids)
       end
       model.local_table_changed if 0 < rows_size || 0 < removed
+      true
+    end
+
+    # A create put the row id on the server through a POST of path, so
+    # the collection of path has it now. When the app fetched path
+    # before, the id joins what path lists, and the ETag entry of path
+    # ends: the collection changed, and the next GET must not get a 304
+    # for the state before the create. That GET then removes the row
+    # when the server deleted it meanwhile.
+    #
+    # A path that the app did not fetch gets no entry here. An entry of
+    # a path that is never fetched would keep its rows for good.
+    def self.replica_join_listing(db, model, path, id)
+      return false if id.nil?
+      key = "#{listing_prefix(model)}#{path}"
+      raw = read_meta(db, key)
+      return false unless raw
+      ids = parse_listing(raw)
+      unless ids.include?(id)
+        ids << id
+        store_meta(db, key, JSON.generate(ids))
+      end
+      delete_meta(db, "#{http_cache_prefix(model)}#{path}")
       true
     end
 

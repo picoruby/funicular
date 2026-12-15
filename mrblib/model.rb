@@ -863,6 +863,15 @@ module Funicular
       Funicular::DB.replica_apply_fetch(db, self, path, rows)
     end
 
+    # A create answered with the row id through a POST of path (see
+    # replica_join_listing in db.rb).
+    def self.__join_listing(path, id)
+      return unless replica?
+      db = replica_db
+      return unless db
+      Funicular::DB.replica_join_listing(db, self, path, id)
+    end
+
     # A GET of path got 404 or 410: the rows that the path listed leave.
     # id is the record that the path addresses, when it is a row of
     # this model.
@@ -892,9 +901,26 @@ module Funicular
     # SSR payload is the first representation of the resource this page
     # saw; absorbing it lets a `watch` start from it instead of from an
     # empty table. A no-op without a replica.
-    def self.absorb(rows)
-      return nil if rows.nil? || rows.empty?
-      __write_through_upsert_all(rows)
+    #
+    # With params, the rows are the response of all(params): they land
+    # through the same apply path, the path lists them, and a row that
+    # the path listed before and does not list now leaves. An empty
+    # Hash names the index without params, and no rows is a response
+    # too. Give params only when the page holds everything that
+    # all(params) answers.
+    #
+    #   Comment.absorb(state[:comments], post_id: 3)
+    #   Post.absorb(state[:posts], {})
+    #
+    # Without params, absorb only writes the rows.
+    def self.absorb(rows, params = nil, endpoint_name: "all", **rest)
+      return nil if rows.nil?
+      if params.nil? && rest.empty?
+        __write_through_upsert_all(rows) unless rows.empty?
+        return nil
+      end
+      return nil unless replica? && replica_db
+      __apply_fetch(__collection_path(params, rest, endpoint_name, "#{to_s}.absorb"), rows)
       nil
     end
 
@@ -1350,10 +1376,12 @@ module Funicular
     # -> GET /posts/3/comments); the rest becomes the query string.
     # endpoint_name: names a collection route other than index
     # (`get :published, on: :collection` -> "published").
-    def self.all(params = {}, endpoint_name: "all", **rest, &block)
-      # Bare keywords are params too (Post.all(page: 2), as before
-      # endpoint_name: existed); endpoint_name: is reserved. String keys
-      # arrive as keywords as well, so this is a plain merge.
+    # The path of a collection GET. Bare keywords (rest) are params too
+    # (Post.all(page: 2), as before endpoint_name: existed);
+    # endpoint_name: is reserved. String keys arrive as keywords as
+    # well, so this is a plain merge. all and absorb build the same
+    # path from the same arguments.
+    def self.__collection_path(params, rest, endpoint_name, context)
       unless rest.empty?
         # @type var merged: Hash[untyped, untyped]
         merged = {}
@@ -1361,6 +1389,14 @@ module Funicular
         rest.each { |key, value| merged[key] = value }
         params = merged
       end
+      endpoint = __endpoint(endpoint_name)
+      expanded = __expand_path(endpoint["path"], params, nil, context)
+      # Funicular::Query writes the Rails parameter names: an Array as
+      # ids[]=1&ids[]=2, a Hash as f[status]=done.
+      Funicular::Query.append(expanded[0], __query_params(params, expanded[1]))
+    end
+
+    def self.all(params = {}, endpoint_name: "all", **rest, &block)
       if local?
         # The bare class is an alias for .local: Draft.all IS the
         # whole-table Relation, and there is no REST side to call.
@@ -1368,18 +1404,13 @@ module Funicular
           raise ArgumentError,
             "#{to_s}.all takes no block on storage :local (no REST side)"
         end
-        unless params.nil? || params.empty?
+        unless (params.nil? || params.empty?) && rest.empty?
           raise ArgumentError,
             "#{to_s}.all takes no params on storage :local (no REST side)"
         end
         return local
       end
-      endpoint = __endpoint(endpoint_name)
-      expanded = __expand_path(endpoint["path"], params, nil, "#{to_s}.all")
-      path = expanded[0]
-      # Funicular::Query writes the Rails parameter names: an Array as
-      # ids[]=1&ids[]=2, a Hash as f[status]=done.
-      path = Funicular::Query.append(path, __query_params(params, expanded[1]))
+      path = __collection_path(params, rest, endpoint_name, "#{to_s}.all")
       __fetch_collection(path, true, &block)
     end
 
@@ -1561,8 +1592,11 @@ module Funicular
         else
           klass = model_class || self
           klass.__note_write
-          klass.__write_through_upsert(response.data)
-          instance = klass.new(response.data)
+          data = response.data
+          klass.__write_through_upsert(data)
+          # The collection of the POST has the row now.
+          klass.__join_listing(expanded[0], data["id"]) if data.is_a?(Hash)
+          instance = klass.new(data)
           block.call(instance, nil) if block
         end
       end

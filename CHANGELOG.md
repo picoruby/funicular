@@ -141,6 +141,15 @@
   whose snapshot a crash lost brought the row back for good. A row that
   moved to a path the app did not fetch again (the next page) is absent
   until the app fetches that path.
+- The first boot after the upgrade rebuilds the replica one time, so the
+  first paint of that boot has no replica rows. The replica of an older
+  release has rows that no path lists, and a fetch cannot remove such a
+  row. `storage :local` data is not affected.
+- A row of a `create` joins the path of its POST when the app fetched that
+  path before, and the `ETag` of the path ends. The next `all` of the path
+  is unconditional. The index before a `create` and after a deletion of
+  the new row on the server is the same, so the old `ETag` got a 304 and
+  the row stayed.
 - A GET of a replica model that gets 404 or 410 removes rows. `find` and
   `reload` delete the row that they name. `all` removes the rows that its
   path listed, when no other path lists them. An `update` that gets 404 or
@@ -273,6 +282,9 @@
 - `Model.absorb(rows)`: apply rows the page already holds (the state a
   server-rendered page arrived with) to the replica, as a fetch would, so a
   `watch` on a hydrated page starts from them instead of an empty table.
+  With the params of `all` (`Comment.absorb(rows, post_id: 3)`, or `{}` for
+  the index without params), the rows are the response of that path: a row
+  that the path listed before and does not list now leaves the replica.
 - `HTTP::Response#etag`, `#not_modified?`, `#no_store?`, and
   `HTTP.get(url, headers:)`.
 - `Funicular::Model::Errors.from_hash` and `Errors#to_s`.
