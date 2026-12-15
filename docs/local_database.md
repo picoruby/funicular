@@ -271,6 +271,24 @@ def index
 end
 ```
 
+The replica trusts a 304: it keeps the rows that it holds. An `ETag` from
+`stale?` must thus change with every change of the response. The `ETag` of
+a relation changes with the count and the newest `updated_at` of its rows,
+so it sees a deleted row. It does not see a value that the JSON takes from
+another record. Add that record to the `ETag`:
+
+```ruby
+# The JSON of a comment holds the display name of its author.
+def index
+  comments = @post.comments.includes(:user)
+  authors = User.where(id: @post.comments.select(:user_id))
+  render json: comments.map { |c| comment_json(c) } if stale?(etag: [comments, authors])
+end
+```
+
+If you cannot name every source of the response, do not call `stale?`.
+`Rack::ETag` computes the `ETag` from the body, so it is always correct.
+
 The model never remembers a response with `Cache-Control: no-store`.
 Ephemeral models and apps without the local database keep the
 unconditional GET.
