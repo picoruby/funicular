@@ -410,6 +410,10 @@ first fetch of each path then gets a 200, writes the rows and removes the
 rows that the server deleted. The first paint comes from the snapshot, as
 after an ordinary reload.
 
+The replica has no recovery protocol on purpose. [replica_design.md](replica_design.md)
+gives the rules that keep it so, and it tells how to read a bug report
+about the replica.
+
 The axis exists because it has a future: `refresh :auto`
 (stale-while-revalidate against an authoritative index endpoint) and
 `refresh :live` (ActionCable-pushed replication) are planned as drop-in

@@ -61,6 +61,7 @@ User documentation is hosted on **picoruby.org**:
 - [Funicular on Rails](https://picoruby.org/funicular-on-rails-quick-chat) — quick tutorial, installation, the asset pipeline, and a feature-by-feature tutorial plus reference (components, routing, forms and validation, data fetching, stores, SSR, styling, debugging)
 
 For contributors working on the gem itself, see [docs/architecture.md](docs/architecture.md).
+Before a change to the replica of the local database, or an answer to a bug report about it, read [docs/replica_design.md](docs/replica_design.md).
 
 ## Development
 

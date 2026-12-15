@@ -164,7 +164,13 @@ SSR, diffing, ErrorBoundary rendering, and hydration on the same data model.
 (picoruby-sqlite3 on wasm: `:memory:` database + IndexedDB snapshot
 persistence). The user-facing contract is documented in
 [local_database.md](local_database.md); the contributor-relevant invariants
-are:
+are below.
+
+**Read [replica_design.md](replica_design.md) before you change the replica
+code or answer a bug report about it.** That document gives the lines that
+the replica must not cross, the reason of each line, and the requests to
+refuse. The list below tells how the code works. It does not tell which
+changes are wrong.
 
 - The entire subsystem is optional and defaults off. Rails emits an explicit
   page opt-in only for `config.local_database = true`; without it schema and
