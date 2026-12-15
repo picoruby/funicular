@@ -599,4 +599,219 @@ class RestWriteThroughTest < Picotest::Test
     assert_equal(1, $wt_calls.size)
     assert_equal(1, $wt_db.execute("SELECT COUNT(*) FROM wt_posts")[0][0])
   end
+
+  # ---- a row that the server does not have ----
+
+  def post_ids
+    $wt_db.execute("SELECT id FROM wt_posts ORDER BY id").map { |row| row[0] }
+  end
+
+  def listed(path)
+    stored = Funicular::DB.read_meta($wt_db, "list:wt_posts:#{path}")
+    stored && JSON.parse(stored)
+  end
+
+  def test_a_fetch_remembers_the_ids_of_its_path_without_an_etag
+    $wt_response = ok([{ "id" => 2, "title" => "b" }, { "id" => 1, "title" => "a" }])
+    WtPost.all { |r, e| }
+    assert_equal([2, 1], listed("/wt_posts"))
+    $wt_response = tagged({ "id" => 7, "title" => "found" }, "\"v1\"", "no-store")
+    WtPost.find(7) { |r, e| }
+    assert_equal([7], listed("/wt_posts/7"))
+  end
+
+  def test_a_row_that_its_only_path_drops_leaves_the_replica
+    $wt_response = ok([{ "id" => 1, "title" => "a" }, { "id" => 2, "title" => "b" }])
+    WtPost.all { |r, e| }
+    $wt_notified = 0
+    $wt_response = ok([{ "id" => 1, "title" => "a" }])
+    WtPost.all { |r, e| }
+    assert_equal([1], post_ids)
+    assert_equal([1], listed("/wt_posts"))
+    # The upsert and the delete are one change.
+    assert_equal(1, $wt_notified)
+  end
+
+  def test_an_empty_index_removes_the_rows_that_it_listed
+    $wt_response = ok([{ "id" => 1, "title" => "a" }])
+    WtPost.all { |r, e| }
+    $wt_notified = 0
+    $wt_response = ok([])
+    WtPost.all { |r, e| }
+    assert_equal([], post_ids)
+    assert_equal(1, $wt_notified)
+    # Nothing listed and nothing removed is no change.
+    WtPost.all { |r, e| }
+    assert_equal(1, $wt_notified)
+  end
+
+  def test_a_row_that_another_path_lists_stays
+    $wt_response = ok([{ "id" => 1, "title" => "a" }, { "id" => 2, "title" => "b" }])
+    WtPost.all(page: 1) { |r, e| }
+    $wt_response = ok([{ "id" => 2, "title" => "b" }, { "id" => 3, "title" => "c" }])
+    WtPost.all(page: 2) { |r, e| }
+    # Page 1 drops both rows. Page 2 lists the row 2.
+    $wt_response = ok([{ "id" => 0, "title" => "new" }])
+    WtPost.all(page: 1) { |r, e| }
+    assert_equal([0, 2, 3], post_ids)
+  end
+
+  def test_a_row_of_a_write_or_of_absorb_is_not_dropped
+    $wt_response = ok([{ "id" => 1, "title" => "a" }])
+    WtPost.all { |r, e| }
+    $wt_response = ok({ "id" => 8, "title" => "created" })
+    WtPost.create(title: "created") { |r, e| }
+    WtPost.absorb([{ "id" => 9, "title" => "seeded" }])
+    $wt_response = ok([{ "id" => 1, "title" => "a" }])
+    WtPost.all { |r, e| }
+    assert_equal([1, 8, 9], post_ids)
+  end
+
+  def test_a_dropped_row_of_another_model_stays
+    $wt_response = ok([{ "id" => 1, "title" => "a" }])
+    WtPost.all { |r, e| }
+    WtDigest.all { |r, e| }
+    $wt_response = ok([])
+    WtPost.all { |r, e| }
+    assert_equal([], post_ids)
+    assert_equal(1, $wt_db.execute("SELECT COUNT(*) FROM wt_digests")[0][0])
+  end
+
+  def test_a_304_removes_no_row
+    $wt_response = tagged([{ "id" => 1, "title" => "a" }], "\"v1\"")
+    WtPost.all { |r, e| }
+    $wt_response = not_modified
+    WtPost.all { |r, e| }
+    assert_equal([1], post_ids)
+    assert_equal([1], listed("/wt_posts"))
+  end
+
+  # A crash loses the DELETE of a row: the snapshot has the row, and
+  # the server does not. The next index removes it.
+  def test_a_row_that_came_back_with_an_old_snapshot_leaves_at_the_next_index
+    $wt_response = tagged([{ "id" => 1, "title" => "a" }, { "id" => 2, "title" => "b" }], "\"v1\"")
+    WtPost.all { |r, e| }
+    $wt_response = tagged([{ "id" => 1, "title" => "a" }], "\"v2\"")
+    got = nil
+    WtPost.all { |r, e| got = r }
+    assert_equal({ "If-None-Match" => "\"v1\"" }, $wt_headers[1])
+    assert_equal([1], got.map { |p| p.id })
+    assert_equal([1], post_ids)
+  end
+
+  def test_a_replaced_value_keeps_the_ids_of_the_paths
+    $wt_response = tagged([{ "id" => 1, "title" => "a" }, { "id" => 2, "title" => "b" }], "\"index\"")
+    WtPost.all { |r, e| }
+    $wt_response = tagged({ "id" => 2, "title" => "changed" }, "\"show\"")
+    WtPost.find(2) { |r, e| }
+    assert_nil(etag_of("/wt_posts"))
+    assert_equal([1, 2], listed("/wt_posts"))
+    # The index drops the row 2. The path of find lists it still.
+    $wt_response = ok([{ "id" => 1, "title" => "a" }])
+    WtPost.all { |r, e| }
+    assert_equal([1, 2], post_ids)
+  end
+
+  def test_an_overtaken_index_removes_no_row
+    $wt_response = ok([{ "id" => 1, "title" => "a" }, { "id" => 2, "title" => "b" }])
+    WtPost.all { |r, e| }
+    $wt_hold = true
+    WtPost.all { |posts, error| }
+    $wt_response = ok({ "id" => 3, "title" => "c" })
+    WtPost.create(title: "c") { |r, e| }
+    $wt_held[0].call(ok([{ "id" => 1, "title" => "a" }]))
+    WtPost.create(title: "c") { |r, e| }
+    $wt_held[1].call(ok([{ "id" => 1, "title" => "a" }]))
+    assert_equal([1, 2, 3], post_ids)
+    assert_equal([1, 2], listed("/wt_posts"))
+  end
+
+  def test_find_with_404_or_410_deletes_the_replica_row
+    $wt_response = tagged([{ "id" => 4, "title" => "x" }, { "id" => 5, "title" => "y" }], "\"v1\"")
+    WtPost.all { |r, e| }
+    $wt_response = tagged({ "id" => 4, "title" => "x" }, "\"f4\"")
+    WtPost.find(4) { |r, e| }
+    $wt_notified = 0
+    $wt_response = Funicular::HTTP::Response.new(404, { "error" => "Not Found" })
+    got = nil
+    WtPost.find(4) { |post, error| got = [post, error] }
+    # The index lists the row 4 still. The server says that it is gone.
+    assert_equal([nil, "Not Found"], got)
+    assert_equal([5], post_ids)
+    assert_equal(1, $wt_notified)
+    assert_nil(etag_of("/wt_posts/4"))
+    assert_nil(listed("/wt_posts/4"))
+    $wt_response = Funicular::HTTP::Response.new(410, nil)
+    WtPost.find(5) { |post, error| }
+    assert_equal([], post_ids)
+  end
+
+  def test_find_with_another_error_keeps_the_replica_row
+    Funicular::DB.replica_upsert($wt_db, WtPost, { "id" => 4, "title" => "x" })
+    $wt_response = Funicular::HTTP::Response.new(500, { "error" => "boom" })
+    WtPost.find(4) { |post, error| }
+    $wt_response = Funicular::HTTP::Response.new(0, { "error" => "network error" })
+    WtPost.find(4) { |post, error| }
+    assert_equal([4], post_ids)
+  end
+
+  def test_reload_with_404_deletes_the_replica_row
+    Funicular::DB.replica_upsert($wt_db, WtPost, { "id" => 4, "title" => "x" })
+    post = WtPost.local.find(4)
+    $wt_response = Funicular::HTTP::Response.new(404, nil)
+    got = :unset
+    post.reload { |instance, error| got = instance }
+    assert_nil(got)
+    assert_equal([], post_ids)
+  end
+
+  # The id of the call is an id of the route, not of model_class: only
+  # the rows that the path listed can go.
+  def test_find_with_model_class_and_404_removes_the_rows_of_the_path_only
+    Funicular::DB.replica_upsert($wt_db, WtPost, { "id" => 1, "title" => "the id of the call" })
+    $wt_response = ok({ "id" => 30, "title" => "of the path" })
+    WtDigest.find(1, model_class: WtPost) { |r, e| }
+    assert_equal([1, 30], post_ids)
+    $wt_response = Funicular::HTTP::Response.new(404, nil)
+    WtDigest.find(1, model_class: WtPost) { |r, e| }
+    assert_equal([1], post_ids)
+  end
+
+  def test_an_index_with_404_removes_the_rows_that_it_listed
+    $wt_response = ok([{ "id" => 1, "title" => "a" }])
+    WtPost.all { |r, e| }
+    $wt_response = ok({ "id" => 2, "title" => "b" })
+    WtPost.find(2) { |r, e| }
+    $wt_response = Funicular::HTTP::Response.new(404, nil)
+    got = :unset
+    WtPost.all { |posts, error| got = posts }
+    assert_nil(got)
+    assert_equal([2], post_ids)
+  end
+
+  def test_update_with_404_or_410_deletes_the_replica_row
+    Funicular::DB.replica_upsert($wt_db, WtPost, { "id" => 4, "title" => "x" })
+    post = WtPost.local.find(4)
+    $wt_response = Funicular::HTTP::Response.new(404, { "error" => "Not Found" })
+    got = nil
+    post.update(title: "y") { |updated, error| got = [updated, error] }
+    assert_equal([nil, "Not Found"], got)
+    assert_equal([], post_ids)
+  end
+
+  def test_update_with_another_error_keeps_the_replica_row
+    Funicular::DB.replica_upsert($wt_db, WtPost, { "id" => 4, "title" => "x" })
+    post = WtPost.local.find(4)
+    $wt_response = Funicular::HTTP::Response.new(422, { "errors" => { "title" => ["is bad"] } })
+    post.update(title: "y") { |updated, error| }
+    assert_equal([4], post_ids)
+  end
+
+  def test_a_new_schema_ends_the_ids_of_the_paths
+    $wt_response = ok([{ "id" => 1, "title" => "a" }])
+    WtPost.all { |r, e| }
+    Funicular::DB.store_meta($wt_db, Funicular::DB::REPLICA_FINGERPRINT_KEY, "old")
+    Funicular::DB.build_replica_tables($wt_db, [WtPost, WtDigest])
+    assert_nil(listed("/wt_posts"))
+  end
 end

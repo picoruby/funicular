@@ -222,6 +222,8 @@ module Funicular
     def self.__session_epoch_ok?: (String? header) -> bool
     def self.__terminate_session: (String? header) -> nil
     private def self.__boot_steps: (Array[untyped] models, Hash[Symbol, untyped] metadata) -> nil
+    private def self.restore_replica: (untyped replica_db, Array[untyped] replica_models) -> untyped
+    private def self.discard_replica_snapshot: () -> nil
     private def self.ensure_boot_not_terminated: () -> nil
     private def self.metadata_value: (Hash[Symbol, untyped]? metadata, Symbol key, untyped default) -> untyped
     private def self.report_boot_error: (Array[untyped] errors) -> nil
@@ -318,6 +320,12 @@ module Funicular
     def self.http_cache_entries?: (untyped db, untyped model) -> bool
     def self.forget_http_cache: (untyped db, untyped model) -> nil
     def self.replica_delete: (untyped db, untyped model, untyped id) -> bool
+    def self.listing_prefix: (untyped model) -> String
+    def self.replica_apply_fetch: (untyped db, untyped model, String path, Array[untyped] rows) -> bool
+    def self.replica_path_gone: (untyped db, untyped model, String path, ?untyped id) -> bool
+    private def self.replica_delete_row: (untyped db, untyped model, untyped id) -> bool
+    private def self.parse_listing: (untyped raw) -> Array[untyped]
+    private def self.reconcile_listing: (untyped db, untyped model, String path, Array[untyped]? ids) -> Integer
     private def self.collect_builders: (untyped model) -> Array[TableBuilder]
     private def self.fold_ops: (Hash[String, Symbol] columns, Array[untyped] ops, untyped model) -> void
     private def self.guard_id: (String name, untyped model) -> void

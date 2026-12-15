@@ -2610,9 +2610,7 @@ module Funicular
           # deploy rollback.
           engage_schema_lockdown(local_db, e)
         end
-        restore_snapshot(:replica)
-        ensure_boot_not_terminated
-        build_replica_tables(replica_db, replica_models)
+        replica_db = restore_replica(replica_db, replica_models)
         __install_handles(local_db, replica_db)
         request_persistent_storage unless local_models.empty?
         # The storage request was the last await before :ready; a
@@ -2620,6 +2618,62 @@ module Funicular
         # the abort here keeps the page off :ready entirely.
         ensure_boot_not_terminated
         __install_visibility_hook
+        nil
+      end
+
+      # Restore the replica and build its tables. Returns the database
+      # that holds it.
+      #
+      # A replica snapshot that cannot be used does not fail the boot:
+      # the server has every row of it, so the loss costs a refetch.
+      # The page starts with an empty replica in a new database, and
+      # the writer deletes the snapshot. The local database is another
+      # matter (docs decision 16): its snapshot can hold data that
+      # exists nowhere else, and the only recovery of a failed boot is
+      # a wipe, which must not take that data along because of the
+      # replica.
+      #
+      # A second failure, on the empty database, is not a matter of the
+      # snapshot (two models with one table name, say). It fails the
+      # boot.
+      private def restore_replica(replica_db, replica_models)
+        begin
+          restore_snapshot(:replica)
+          ensure_boot_not_terminated
+          build_replica_tables(replica_db, replica_models)
+          return replica_db
+        rescue => e
+          raise e if session_terminated?
+          puts "[Funicular] the replica snapshot cannot be used; this " \
+               "page starts with an empty replica: " \
+               "#{e.class}: #{e.message}"
+        end
+        fresh = SQLite3::Database.new(":memory:")
+        __register_database(:replica, fresh, replica_models)
+        begin
+          replica_db.close
+        rescue
+          # The database is unusable already.
+        end
+        discard_replica_snapshot
+        ensure_boot_not_terminated
+        build_replica_tables(fresh, replica_models)
+        fresh
+      end
+
+      # Only the writer changes the store. A delete that fails is not
+      # fatal: the next boot of a writer finds the snapshot and deletes
+      # it again, or the next persist replaces it.
+      private def discard_replica_snapshot
+        return nil unless durability == :persistent_writer
+        store = @snapshot_store
+        identity = @snapshot_identity
+        return nil unless store && identity
+        begin
+          store.delete(snapshot_key(identity, :replica))
+        rescue => e
+          report_persist_error(e)
+        end
         nil
       end
 
@@ -3003,6 +3057,8 @@ module Funicular
         # The tables are empty again: every remembered ETag now stands
         # for rows that are gone, so a 304 could not be honored.
         delete_meta_prefix(db, Model::HTTP_CACHE_PREFIX)
+        # The ids that the paths listed are rows that are gone too.
+        delete_meta_prefix(db, Model::LISTING_PREFIX)
         store_meta(db, REPLICA_FINGERPRINT_KEY, fingerprint)
       end
       true
@@ -3034,12 +3090,12 @@ module Funicular
       end
     end
 
-    # Apply one server-authoritative row: THE single write-through entry
-    # point (docs decision 5) -- fetch-through, create/update responses,
-    # and future Cable sync all land here. Whole-row INSERT OR REPLACE
-    # through the codec; keys absent from attrs store NULL (the server
-    # row is authoritative, there is no partial merge). Fires the
-    # model's change hook.
+    # Apply one server-authoritative row: the write-through entry point
+    # of a create or an update response (docs decision 5). The response
+    # of a GET lands through replica_apply_fetch, which writes each row
+    # in the same way. The row merges through the codec: only the keys
+    # that attrs carries are written, and a key sent as nil stores NULL
+    # (see replica_upsert_row). Fires the model's change hook.
     #
     # A write that puts another value where the row had one ends every
     # ETag entry of the table (see "the ETag entries and a row that
@@ -3188,13 +3244,160 @@ module Funicular
     # when the row existed; RETURNING keeps the check inside the one
     # statement (no changes() race).
     def self.replica_delete(db, model, id)
-      table = validate_identifier(model.table_name)
-      rows = db.execute(
-        "DELETE FROM \"#{table}\" WHERE \"id\" = ? RETURNING \"id\"",
-        [Codec.encode(model.local_columns["id"], id)])
-      deleted = !rows.empty?
+      deleted = replica_delete_row(db, model, id)
       model.local_table_changed if deleted
       deleted
+    end
+
+    # ---- the ids that a path listed, and a row that no path lists ----
+    #
+    # A fetch writes the rows that it gets. A row that the server
+    # deleted in another way (another user, a job, a DELETE whose
+    # snapshot a crash lost) is in no later response, and no upsert
+    # removes it. So every path remembers the ids that its last
+    # response listed ("list:<table>:<path>" in the meta table, with or
+    # without an ETag). When a later response of the path does not list
+    # an id any more, and no other path of the table lists it, the row
+    # goes.
+    #
+    # The replica thus holds the rows that the last response of each
+    # path listed, and the rows that a write or absorb put there. A row
+    # that moved to a path not fetched again (the next page) goes too,
+    # until that path is fetched: a row that is absent is an ordinary
+    # state of a cache, and a row that the server does not have is not.
+    #
+    # A delete is always safe. A 304 for an entry with a row missing is
+    # sent again without the condition.
+
+    def self.listing_prefix(model)
+      "#{Model::LISTING_PREFIX}#{model.table_name}:"
+    end
+
+    # Apply the response of a GET of path: THE apply entry point of
+    # fetch-through. The rows land as in replica_upsert_all, the path
+    # remembers their ids, and the rows that the path lists no more
+    # leave. One transaction, one change event.
+    def self.replica_apply_fetch(db, model, path, rows)
+      rows_size = rows.size
+      detect = 0 < rows_size && http_cache_entries?(db, model)
+      removed = 0
+      db.transaction do
+        overwrote = false
+        # @type var ids: Array[untyped]
+        ids = []
+        i = 0
+        while i < rows_size
+          row = rows[i]
+          overwrote = true if replica_upsert_row(db, model, row, detect && !overwrote)
+          ids << (row.has_key?("id") ? row["id"] : row[:id])
+          i += 1
+        end
+        forget_http_cache(db, model) if overwrote
+        removed = reconcile_listing(db, model, path, ids)
+      end
+      model.local_table_changed if 0 < rows_size || 0 < removed
+      true
+    end
+
+    # The server answered 404 or 410 for a GET of path. The path lists
+    # nothing now, and its ETag entry ends. With id (the record that
+    # the path addresses), that row goes even when another path lists
+    # it: the server says that it is gone.
+    def self.replica_path_gone(db, model, path, id = nil)
+      removed = 0
+      db.transaction do
+        delete_meta(db, "#{http_cache_prefix(model)}#{path}")
+        removed = reconcile_listing(db, model, path, nil)
+        removed += 1 if !id.nil? && replica_delete_row(db, model, id)
+      end
+      model.local_table_changed if 0 < removed
+      true
+    end
+
+    class << self
+      private def replica_delete_row(db, model, id)
+        table = validate_identifier(model.table_name)
+        rows = db.execute(
+          "DELETE FROM \"#{table}\" WHERE \"id\" = ? RETURNING \"id\"",
+          [Codec.encode(model.local_columns["id"], id)])
+        !rows.empty?
+      end
+
+      private def parse_listing(raw)
+        # @type var none: Array[untyped]
+        none = []
+        return none unless raw
+        begin
+          parsed = JSON.parse(raw.to_s)
+        rescue
+          return none
+        end
+        parsed.is_a?(Array) ? parsed : none
+      end
+
+      # Store ids as what path lists (nil: the path is gone, and its
+      # entry with it). Delete the rows that the path listed before and
+      # that no path lists now. Returns the number of deleted rows.
+      # The caller holds the transaction.
+      private def reconcile_listing(db, model, path, ids)
+        prefix = listing_prefix(model)
+        key = "#{prefix}#{path}"
+        old = parse_listing(read_meta(db, key))
+        if ids.nil?
+          delete_meta(db, key)
+        else
+          store_meta(db, key, JSON.generate(ids))
+        end
+        old_size = old.size
+        return 0 if old_size == 0
+        # @type var listed: Hash[untyped, bool]
+        listed = {}
+        if ids
+          i = 0
+          while i < ids.size
+            listed[ids[i]] = true
+            i += 1
+          end
+        end
+        # @type var dropped: Array[untyped]
+        dropped = []
+        i = 0
+        while i < old_size
+          dropped << old[i] unless listed.has_key?(old[i])
+          i += 1
+        end
+        return 0 if dropped.empty?
+        # LIKE takes "_" as a wildcard and ignores the case, so the
+        # prefix is compared again here.
+        entries = db.execute(
+          "SELECT key, value FROM \"#{META_TABLE}\" WHERE key LIKE ?",
+          ["#{prefix}%"])
+        i = 0
+        while i < entries.size
+          entry = entries[i]
+          pair = entry.is_a?(Hash) ? entry.values : entry
+          other = pair[0].to_s
+          if other.start_with?(prefix) && other != key
+            other_ids = parse_listing(pair[1])
+            j = 0
+            while j < other_ids.size
+              listed[other_ids[j]] = true
+              j += 1
+            end
+          end
+          i += 1
+        end
+        removed = 0
+        i = 0
+        while i < dropped.size
+          id = dropped[i]
+          unless listed.has_key?(id)
+            removed += 1 if replica_delete_row(db, model, id)
+          end
+          i += 1
+        end
+        removed
+      end
     end
 
     class << self

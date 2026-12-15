@@ -277,13 +277,48 @@ unconditional, so a 304 never returns a value that its path did not send.
 A `NULL` that gets a value is not a replacement: an index summary and a show
 detail fill one row, and their entries stay.
 
-A fetch writes the rows that it gets, and it never deletes a row. A row
-that the server deletes in another way (another user, a job) thus stays in
-the replica. `Model.local` and `watch` can show such a row. The model cannot
-delete it from an index response: a row that the index does not list can be
-on another page or outside a filter. When a list must match the server, use
-the instances that `all` gives to its callback. Those come from the
-response.
+#### Rows that the server deleted
+
+The server can delete a row in a way that the page does not see: another
+user, a job, or a `destroy` whose result a crash lost. A fetch removes such
+a row from the replica. Each path remembers the ids that its last response
+listed. When a later response of the same path does not list an id, and no
+other path of the model lists it, the model deletes the row.
+
+The replica thus holds these rows, and no others:
+
+- the rows that the last response of each path listed
+- the rows that a `create`, an `update` or `absorb` wrote
+
+A 304 changes nothing. The upsert and the delete of one response are one
+transaction and one change event.
+
+The rule has one side effect. A row that moved to a path the app did not
+fetch again (the next page, another filter) leaves the replica until the
+app fetches that path. An absent row is an ordinary state of a cache. A row
+that the server does not have is not.
+
+A path that the app does not fetch again keeps its rows. Fetch the path to
+bring them up to date. When a list must match the server at once, use the
+instances that `all` gives to its callback. Those come from the response.
+
+A 404 or a 410 for a GET has the same effect:
+
+- `Post.find(7)` or `post.reload` deletes the row 7, even when another
+  path lists it. The server says that it is gone.
+- `Comment.all(post_id: 3)` removes the rows that the path listed, when no
+  other path lists them.
+
+The callback gets the error in both cases, as for every failed GET.
+
+#### After a crash
+
+A crash needs no recovery step. The replica is one snapshot, and the `ETag`
+entries and the ids of the paths are in it with the rows. A page that
+starts after a crash has an older replica that agrees with itself. The
+first fetch of each path then gets a 200, writes the rows and removes the
+rows that the server deleted. The first paint comes from the snapshot, as
+after an ordinary reload.
 
 The axis exists because it has a future: `refresh :auto`
 (stale-while-revalidate against an authoritative index endpoint) and
@@ -662,6 +697,10 @@ row, and that is the state that the DELETE asks for. The model deletes the
 replica row, and the callback gets `true`. This applies to a DELETE that
 the app sends again because the response of the first one was lost.
 
+An `update` that gets 404 or 410 is a failure, and the callback gets the
+error. The server does not have the row, so the model deletes the replica
+row too.
+
 A write can overtake a GET. The GET leaves, then a `create`, `update` or
 `destroy` of the same model completes, and then the GET response arrives.
 The rows of that response can be older than the write. The response can
@@ -860,7 +899,12 @@ SQLite image is a binary String, which does not survive the JS bridge
 intact -- the same encoding the standalone sqlite3 gem uses).
 
 Storage failure at boot has one simple philosophy in v1: **fail loud, fix,
-reload**. There are exactly two behaviors:
+reload**. The replica snapshot is the one exception. The server has every
+row of it, so a replica snapshot that the framework cannot read or cannot
+use does not fail the boot. The page starts with an empty replica, the
+console gets a message, and the writer tab deletes the snapshot. The data
+of `storage :local` models stays. For every other failure there are exactly
+two behaviors:
 
 - **The browser context has no storage BY DESIGN.** Availability errors on
   open (missing global, `SecurityError`, `InvalidStateError`) mean private
@@ -868,7 +912,7 @@ reload**. There are exactly two behaviors:
   nothing persists -- see Data isolation).
 - **Anything else fails the boot.** A store open error
   (`QuotaExceededError`, `UnknownError`, `VersionError`, a `BlockedError`
-  timeout) or a snapshot read error (quota/data on GET) means storage
+  timeout) or a read error of the local snapshot (quota/data on GET) means storage
   exists but could not be used -- snapshots, including unrecoverable local
   data, may well be sitting there, so the framework refuses to start on
   top of them: components do not mount, the failure is written to the

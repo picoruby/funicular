@@ -378,6 +378,72 @@ class BootTest < Picotest::Test
                  Funicular::DB.elect_writer("funicular:lock:recovered"))
   end
 
+  # ---- a replica snapshot that cannot be used ----
+
+  class ReplicaGetBrokenStore < FakeStore
+    def [](key)
+      raise "corrupt snapshot" if key.include?(":replica:")
+      @data[key]
+    end
+  end
+
+  def replica_key
+    Funicular::DB.snapshot_key(
+      Funicular::DB.namespace_identity("boot_app", nil, true), :replica)
+  end
+
+  # Leaves a store with one draft and one note in its snapshots.
+  def persisted_store(store)
+    $boot_store = store
+    boot
+    BootDraft.local_create(title: "kept")
+    Funicular::DB.replica_upsert(BootNote.replica_db, BootNote,
+                                 { "id" => 1, "body" => "copy" })
+    assert_equal(true, Funicular::DB.flush)
+    Funicular::DB.__reset_boot
+    Funicular::DB.__set_boot_state(:unbooted)
+    store
+  end
+
+  def test_a_replica_snapshot_that_is_not_a_database_is_discarded
+    store = persisted_store(FakeStore.new)
+    store.data[replica_key] = Base64.encode64("this is not a database")
+    $boot_errors = nil
+    Funicular::DB.configure do
+      config.on_boot_error = ->(errors) { $boot_errors = errors }
+    end
+    assert_equal(true, boot)
+    assert_equal(:ready, Funicular::DB.boot_state)
+    assert_nil($boot_errors)
+    # The local data is there, and the replica starts empty.
+    assert_equal("kept", BootDraft.first.title)
+    assert_equal(0, BootNote.local.count)
+    assert_equal(false, store.data.has_key?(replica_key))
+    # The new replica works and persists.
+    Funicular::DB.replica_upsert(BootNote.replica_db, BootNote,
+                                 { "id" => 2, "body" => "again" })
+    assert_equal(true, Funicular::DB.flush)
+    assert_equal(true, store.data.has_key?(replica_key))
+  end
+
+  def test_a_replica_snapshot_that_cannot_be_read_is_discarded
+    store = persisted_store(ReplicaGetBrokenStore.new)
+    assert_equal(true, boot)
+    assert_equal("kept", BootDraft.first.title)
+    assert_equal(0, BootNote.local.count)
+    assert_equal(false, store.data.has_key?(replica_key))
+  end
+
+  def test_a_reader_leaves_the_unusable_replica_snapshot_in_the_store
+    store = persisted_store(FakeStore.new)
+    store.data[replica_key] = Base64.encode64("this is not a database")
+    JS.global.eval("globalThis.__lockFake.mode = 'busy'")
+    assert_equal(true, boot)
+    assert_equal(:persistent_reader, Funicular::DB.durability)
+    assert_equal(0, BootNote.local.count)
+    assert_equal(true, store.data.has_key?(replica_key))
+  end
+
   def test_schema_too_new_locks_down_and_reset_local_recovers
     boot([BootDraft, BootNote], META)
     raw = Funicular::DB.__registered_database(:local)

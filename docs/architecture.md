@@ -184,7 +184,9 @@ are:
 - One apply entry point: every FRAMEWORK-CONTROLLED replica write
   (fetch-through, write-through, and, in the future, Cable-pushed
   replication) funnels through the same upsert/delete path in
-  `Funicular::DB`, which is also where per-table change events fire. The
+  `Funicular::DB`, which is also where per-table change events fire. A
+  row merges: the path writes only the attributes that the row carries,
+  and an attribute sent as `null` stores NULL. The
   sanctioned exception is app-level raw SQL through the guarded handles,
   whose contract is to call `notify_changed` afterwards. Relation#delete_all
   exists only for `storage :local`; on replica Relations it raises
@@ -298,6 +300,19 @@ are:
   on_boot_error. Recovery: corrupt snapshot (GET failure, handle exists) ->
   the hook may call wipe then reload; open failure -> fix browser state,
   reload. No latches, no partial boot, no in-page recovery (deferred).
+  The REPLICA snapshot is the exception: a GET error, a deserialize error
+  or a failed table build on it does not fail the boot. The boot makes a
+  new empty replica database, and the writer deletes the snapshot key. A
+  second failure on the empty database fails the boot.
+- Replica rows leave by the path listing: every applied GET stores the
+  ids of its response under `list:<table>:<path>` in the replica meta
+  table (apart from the `http:` ETag entries, which a replaced value
+  ends). `DB.replica_apply_fetch` upserts the rows, stores the ids and
+  deletes each id that the path listed before and that no `list:` entry
+  of the table lists now, in one transaction. A 404/410 GET goes through
+  `DB.replica_path_gone`. A delete is always safe: a 304 for an entry
+  with a missing row is sent again without the condition. A crash thus
+  needs no recovery protocol; the next GET of each path converges.
 - watch, v1: the block must return a Relation (else a helpful raise); the
   framework materializes it and subscribes to that Relation's table,
   re-subscribing each evaluation. Hashes/scalars/raw SQL: use Model.on_change

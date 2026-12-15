@@ -133,6 +133,22 @@
   the error, and the row stayed in the replica. A DELETE that the app sent
   again after the response of the first one was lost thus left a row that
   the server did not have, and no fetch removed it.
+- A fetch of a replica model removes the rows that the server deleted.
+  Each path remembers the ids that its last response listed. A row that
+  the path lists no more, and that no other path of the model lists,
+  leaves the replica. A fetch never deleted a row, so `Model.local` and
+  `watch` showed a row that another user or a job deleted. A `destroy`
+  whose snapshot a crash lost brought the row back for good. A row that
+  moved to a path the app did not fetch again (the next page) is absent
+  until the app fetches that path.
+- A GET of a replica model that gets 404 or 410 removes rows. `find` and
+  `reload` delete the row that they name. `all` removes the rows that its
+  path listed, when no other path lists them. An `update` that gets 404 or
+  410 deletes the replica row. The callback gets the error as before.
+- A replica snapshot that cannot be read or used does not fail the boot.
+  The page starts with an empty replica, and the writer tab deletes the
+  snapshot. The boot failed, and the only recovery was `Funicular::DB.wipe`,
+  which deletes the data of `storage :local` models too.
 
 ### Added
 

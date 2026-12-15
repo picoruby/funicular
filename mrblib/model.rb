@@ -853,6 +853,26 @@ module Funicular
       Funicular::DB.replica_delete(db, self, id)
     end
 
+    # The response of a GET of path: the rows land, and the rows that
+    # the path lists no more leave (see "the ids that a path listed" in
+    # db.rb).
+    def self.__apply_fetch(path, rows)
+      return unless replica?
+      db = replica_db
+      return unless db
+      Funicular::DB.replica_apply_fetch(db, self, path, rows)
+    end
+
+    # A GET of path got 404 or 410: the rows that the path listed leave.
+    # id is the record that the path addresses, when it is a row of
+    # this model.
+    def self.__path_gone(path, id)
+      return unless replica?
+      db = replica_db
+      return unless db
+      Funicular::DB.replica_path_gone(db, self, path, id)
+    end
+
     # The number of write responses (create, update, destroy) that this
     # model applied. A GET reads it when it leaves and when its response
     # arrives. A different value means that a write overtook the GET:
@@ -1252,6 +1272,10 @@ module Funicular
 
     HTTP_CACHE_PREFIX = "http:"
 
+    # The ids that the last response of a path listed, with or without
+    # an ETag: "list:<table>:<path>" in the same meta table.
+    LISTING_PREFIX = "list:"
+
     def self.__http_cache_db
       return nil unless replica?
       replica_db
@@ -1387,6 +1411,11 @@ module Funicular
           else
             block.call(nil, "unexpected 304 for GET #{path}") if block
           end
+        elsif response.status == 404 || response.status == 410
+          # The collection is gone (the parent of a nested route, say):
+          # the rows that this path listed go with it.
+          __path_gone(path, nil)
+          block.call(nil, response.error_message) if block
         elsif response.error?
           block.call(nil, response.error_message) if block
         elsif __write_count != writes && !retried
@@ -1397,8 +1426,9 @@ module Funicular
           overtaken = __write_count != writes
           # Fetch-through (docs decision 5): the whole collection lands
           # in the replica -- one transaction, one change event -- before
-          # anything else sees it.
-          __write_through_upsert_all(rows) unless overtaken
+          # anything else sees it. The rows that this path listed
+          # before and does not list now leave in the same transaction.
+          __apply_fetch(path, rows) unless overtaken
           # @type var instances: Array[Model]
           instances = []
           # @type var ids: Array[untyped]
@@ -1432,13 +1462,17 @@ module Funicular
       expanded = __expand_path(endpoint["path"], path_params, id, "#{to_s}.find")
       path = expanded[0]
       path = Funicular::Query.append(path, __query_params(path_params, expanded[1]))
-      __fetch_record(path, model_class || self, true, &block)
+      klass = model_class || self
+      # With model_class, id is an id of this route and not of a row
+      # of klass.
+      __fetch_record(path, klass, true, false, klass == self ? id : nil, &block)
     end
 
     # GET one record into klass's replica. The ETag cache is klass's:
     # Session.find(model_class: User) caches under User. An overtaken
-    # response is handled as in __fetch_collection.
-    def self.__fetch_record(path, klass, conditional, retried = false, &block)
+    # response is handled as in __fetch_collection. gone_id is the row
+    # of klass that the path addresses: a 404 or a 410 deletes it.
+    def self.__fetch_record(path, klass, conditional, retried = false, gone_id = nil, &block)
       entry = conditional ? klass.__http_cache_entry(path) : nil
       headers = entry ? { "If-None-Match" => entry["etag"] } : nil
       generation = Funicular::DB.mutation_generation
@@ -1455,18 +1489,23 @@ module Funicular
             block.call(instances[0], nil) if block
           elsif conditional
             klass.__forget_http_cache_entry(path)
-            __fetch_record(path, klass, false, retried, &block)
+            __fetch_record(path, klass, false, retried, gone_id, &block)
           else
             block.call(nil, "unexpected 304 for GET #{path}") if block
           end
+        elsif response.status == 404 || response.status == 410
+          # The server does not have the record: the replica must not
+          # have it either. The callback gets the error as before.
+          klass.__path_gone(path, gone_id)
+          block.call(nil, response.error_message) if block
         elsif response.error?
           block.call(nil, response.error_message) if block
         elsif klass.__write_count != writes && !retried
-          __fetch_record(path, klass, false, true, &block)
+          __fetch_record(path, klass, false, true, gone_id, &block)
         else
           data = response.data
           overtaken = klass.__write_count != writes
-          klass.__write_through_upsert(data) unless overtaken
+          klass.__apply_fetch(path, [data]) unless overtaken
           instance = klass.new(data)
           id = data.is_a?(Hash) ? data["id"] : nil
           klass.__store_http_cache_entry(path, response, [id]) unless overtaken
@@ -1611,6 +1650,12 @@ module Funicular
       HTTP.patch(expanded[0], json_attrs) do |response|
         if Funicular::DB.stale_generation?(generation)
           block.call(nil, Funicular::DB.stale_response_error) if block
+        elsif response.status == 404 || response.status == 410
+          # The server does not have the row that this PATCH names: the
+          # replica row goes, as with a DELETE that gets 404.
+          self.class.__note_write
+          self.class.__write_through_delete(@id) unless @id.nil?
+          block.call(nil, response.error_message) if block
         elsif response.error?
           # A 422 with { errors: record.errors }: the server's verdict
           # replaces this record's errors, like a failed client-side
@@ -1679,7 +1724,7 @@ module Funicular
       endpoint = klass.__endpoint("find")
       expanded = klass.__expand_path(endpoint["path"], __path_source, @id,
         "#{klass.to_s}#reload")
-      klass.__fetch_record(expanded[0], klass, true) do |instance, error|
+      klass.__fetch_record(expanded[0], klass, true, false, @id) do |instance, error|
         if instance
           instance.instance_variables.each do |var|
             instance_variable_set(var, instance.instance_variable_get(var))
