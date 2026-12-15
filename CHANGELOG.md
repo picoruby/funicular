@@ -397,6 +397,15 @@
   middleware drops the fingerprint that Propshaft keeps when the file
   changes.
 
+### Deprecated
+
+- `Funicular::Store` (`Store::Singleton`, `Store::Collection`). It still
+  works, and a later release removes it. Its keys have no user namespace,
+  so the data of one user stays for the next user unless the app clears
+  it. Use a `storage :local` model instead. docs/local_database.md
+  ("Relationship to `Funicular::Store`") maps each Store feature to its
+  replacement. The removal does not wait for `refresh :live` any more.
+
 ### Removed
 
 - The `.picoruby-devtools-selected` rules of `funicular_debug.css`. The

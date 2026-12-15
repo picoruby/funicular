@@ -326,13 +326,13 @@ are:
   `Funicular::DB::UnavailableError` (fail loud, never an empty result).
 
 The Store layer (`store.rb`, `store_singleton.rb`, `store_collection.rb`) is
-superseded by this: every Store feature has a local-database counterpart
-(scopes -> tables/where, `expires_in` -> `refresh :auto`, `on_change` ->
-table change events + `watch`, `subscribes_to` -> future `refresh :live`,
-`cleared_on`/`dispatch` -> `Funicular::DB.wipe`). Store stays in the tree
-untouched for now -- its `subscribes_to` implementation is the design
-reference for `refresh :live` -- but nothing new builds on it, and it will be
-deprecated and removed once `refresh :live` ships.
+deprecated since 0.6.0, and a later release removes it. Its keys have no
+user namespace, it does not follow the session epoch, and tabs do not
+coordinate their writes. Do not change it except to remove it. The
+migration table is in docs/local_database.md ("Relationship to
+`Funicular::Store`"). Two features have no exact counterpart: `expires_in`
+(the app keeps a timestamp column) and `subscribes_to` (the app subscribes
+with `Funicular::Cable`).
 
 ## `lib/` Rails integration
 

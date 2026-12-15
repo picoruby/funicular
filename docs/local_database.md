@@ -1200,8 +1200,27 @@ method surface.
 
 ## Relationship to `Funicular::Store`
 
-The local database supersedes the Store layer (`Funicular::Store`,
-`Store::Singleton`, `Store::Collection`). Store remains available and
-unchanged for now, but no new features will build on it, and it will be
-deprecated and removed once `refresh :live` ships. New code should use models
-and `watch`.
+The Store layer (`Funicular::Store`, `Store::Singleton`,
+`Store::Collection`) is deprecated since 0.6.0. It still works, and a later
+release removes it. Do not use it in new code.
+
+Store keys contain only the scope values. Thus the data of one user stays
+visible to the next user of the browser, unless the app clears it on
+logout. Store also has no session epoch and no coordination between tabs.
+The local database has all three.
+
+| Store feature                       | Use instead |
+|-------------------------------------|---|
+| `Singleton` / `Collection`, `scope` | A `storage :local` model. The scope keys become columns. |
+| `on_change`                         | `watch`, or `Model.on_change`. |
+| `cleared_on` / `dispatch`           | Namespaces separate users. `Funicular::DB.wipe` clears all. |
+| `expires_in`                        | A timestamp column, and `where("updated_at < ?", cutoff).delete_all`. |
+| `subscribes_to`                     | A `Funicular::Cable` subscription in the component. |
+
+For a few values without the local database, use `IndexedDB::KVS` directly
+(`IndexedDB::KVS.open("prefs")["theme"] = "dark"`). It does not separate
+users: the app must do that.
+
+Funicular has no declarative replacement for `subscribes_to`. The handler
+of the subscription writes component state or a `storage :local` model.
+If you need a declarative replacement, open an issue.

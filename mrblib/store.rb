@@ -1,6 +1,10 @@
 module Funicular
   # Declarative client-side store backed by IndexedDB::KVS.
   #
+  # DEPRECATED since 0.6.0; a later release removes it. Use a
+  # `storage :local` model instead (docs/local_database.md,
+  # "Relationship to Funicular::Store").
+  #
   # Subclass either Funicular::Store::Singleton (one value per scope) or
   # Funicular::Store::Collection (ordered list per scope) and use the
   # class-level DSL to wire everything up. See store_singleton.rb /
