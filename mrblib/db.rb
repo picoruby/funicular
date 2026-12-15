@@ -2582,6 +2582,16 @@ module Funicular
         # barrier latches the epoch first) must not boot a stale page.
         ensure_boot_not_terminated
         elect_writer(lock_name(identity))
+        # No Web Locks API. A page of plain HTTP on a host other than
+        # localhost is the usual cause: the browser gives the API only to
+        # a secure context. Say so, or an empty replica after each reload
+        # has no visible reason.
+        if @durability == :volatile
+          puts "[Funicular] the Web Locks API is unavailable; this page " \
+               "runs volatile (everything works, nothing persists). " \
+               "The browser gives this API only to a secure context: " \
+               "HTTPS or localhost."
+        end
         # The election suspended this Task: a response landing in that
         # window found no lock and no handles to tear down, so the
         # boot itself notices and aborts -- __fail_boot releases the

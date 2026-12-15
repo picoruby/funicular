@@ -1127,7 +1127,11 @@ Which state a page gets -- decided instantly at boot, never by waiting:
   `persistent_reader`, permanently for this page.
 - Web Locks API unavailable (very old browsers, some embedded WebViews) ->
   `volatile`; with no way to coordinate, running uncoordinated persistent
-  writers is the one thing that must never happen.
+  writers is the one thing that must never happen. A page of plain HTTP
+  on a host other than `localhost` is in this state too: the browser
+  gives the API only to a secure context. The console then shows
+  `[Funicular] the Web Locks API is unavailable`. Use HTTPS or
+  `localhost` to test persistence.
 - IndexedDB unavailable (blocking private modes) -> `volatile`.
 
 Enforcement lives BELOW the model layer, not in politeness:

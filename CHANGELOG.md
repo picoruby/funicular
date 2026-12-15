@@ -285,6 +285,9 @@
   With the params of `all` (`Comment.absorb(rows, post_id: 3)`, or `{}` for
   the index without params), the rows are the response of that path: a row
   that the path listed before and does not list now leaves the replica.
+- The console says when a page runs `volatile` because the Web Locks API is
+  unavailable. A page of plain HTTP on a host other than `localhost` is the
+  usual cause: the browser gives the API only to a secure context.
 - `HTTP::Response#etag`, `#not_modified?`, `#no_store?`, and
   `HTTP.get(url, headers:)`.
 - `Funicular::Model::Errors.from_hash` and `Errors#to_s`.
