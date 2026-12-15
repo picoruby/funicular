@@ -252,7 +252,8 @@ class ModelCallbackTest < Picotest::Test
   # only the error would take the failure as a success.
   def test_a_failure_with_no_message_yields_the_status
     html = Funicular::HTTP::Response.new(500, "<html>We're sorry</html>")
-    empty = Funicular::HTTP::Response.new(404, nil)
+    # Not 404: a destroy that gets 404 or 410 is a success.
+    empty = Funicular::HTTP::Response.new(403, nil)
     yielded = [] #: Array[untyped]
 
     $http_response = html
@@ -264,6 +265,6 @@ class ModelCallbackTest < Picotest::Test
     CallbackPost.destroy(3) { |r, e| yielded << [r, e] }
 
     assert_equal([[nil, "HTTP 500"], [nil, "HTTP 500"], [nil, "HTTP 500"],
-                  [nil, "HTTP 500"], [nil, "HTTP 404"]], yielded)
+                  [nil, "HTTP 500"], [nil, "HTTP 403"]], yielded)
   end
 end

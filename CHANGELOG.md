@@ -128,6 +128,11 @@
   unmounts: `component_will_unmount` and `component_unmounted` run, and
   its watches end. The same holds for a component below a component that
   leaves. Only a component that was itself the removed node unmounted.
+- A `destroy` of a REST model that gets 404 or 410 is a success: the
+  callback gets `true`, and the replica row is deleted. The callback got
+  the error, and the row stayed in the replica. A DELETE that the app sent
+  again after the response of the first one was lost thus left a row that
+  the server did not have, and no fetch removed it.
 
 ### Added
 
@@ -286,6 +291,11 @@
 
 ### Fixed
 
+- A GET of a replica model (`all`, `find`) that a write of the same model
+  overtook does not go into the replica. The GET is sent once more. Such a
+  response put rows older than the write into the replica: an index that
+  left before a `destroy` brought the deleted row back, and no later fetch
+  removed it.
 - A patch that replaces a component of a hydrated page puts the new node
   in its place. The place stayed empty: a component that a hydrate made
   took its own DOM node out when it unmounted, and the patch then found

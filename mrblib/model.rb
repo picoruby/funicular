@@ -853,6 +853,19 @@ module Funicular
       Funicular::DB.replica_delete(db, self, id)
     end
 
+    # The number of write responses (create, update, destroy) that this
+    # model applied. A GET reads it when it leaves and when its response
+    # arrives. A different value means that a write overtook the GET:
+    # the rows of the GET can be older than the write, and a row that
+    # the write deleted can be in them.
+    def self.__write_count
+      @__write_count || 0
+    end
+
+    def self.__note_write
+      @__write_count = __write_count + 1
+    end
+
     # Absorb rows this page already holds -- the state a server-rendered
     # page arrived with, say -- into the replica, exactly as a fetched
     # collection would land (one transaction, one change event). The
@@ -1349,13 +1362,17 @@ module Funicular
     # GET a collection into the replica (fetch-through, docs decision 5).
     # conditional: consult the ETag cache. A 304 the cache cannot honor
     # (rows gone from the replica) retries once unconditionally.
-    def self.__fetch_collection(path, conditional, &block)
+    # A response that a write overtook (see __write_count) does not go
+    # into the replica: the GET is sent once more (retried), and a
+    # second overtaken response only goes to the block.
+    def self.__fetch_collection(path, conditional, retried = false, &block)
       entry = conditional ? __http_cache_entry(path) : nil
       headers = entry ? { "If-None-Match" => entry["etag"] } : nil
       # A wipe between issue and response makes the response stale: it
       # is discarded, never applied -- a logout can never resurrect the
       # previous session's rows (docs decision 17).
       generation = Funicular::DB.mutation_generation
+      writes = __write_count
       HTTP.get(path, headers: headers) do |response|
         if Funicular::DB.stale_generation?(generation)
           block.call(nil, Funicular::DB.stale_response_error) if block
@@ -1366,19 +1383,22 @@ module Funicular
             block.call(instances, nil) if block
           elsif conditional
             __forget_http_cache_entry(path)
-            __fetch_collection(path, false, &block)
+            __fetch_collection(path, false, retried, &block)
           else
             block.call(nil, "unexpected 304 for GET #{path}") if block
           end
         elsif response.error?
           block.call(nil, response.error_message) if block
+        elsif __write_count != writes && !retried
+          __fetch_collection(path, false, true, &block)
         else
           rows = response.data
           rows_size = rows.size
+          overtaken = __write_count != writes
           # Fetch-through (docs decision 5): the whole collection lands
           # in the replica -- one transaction, one change event -- before
           # anything else sees it.
-          __write_through_upsert_all(rows)
+          __write_through_upsert_all(rows) unless overtaken
           # @type var instances: Array[Model]
           instances = []
           # @type var ids: Array[untyped]
@@ -1390,7 +1410,7 @@ module Funicular
             ids << (row.is_a?(Hash) ? row["id"] : nil)
             i += 1
           end
-          __store_http_cache_entry(path, response, ids)
+          __store_http_cache_entry(path, response, ids) unless overtaken
           block.call(instances, nil) if block
         end
       end
@@ -1416,11 +1436,13 @@ module Funicular
     end
 
     # GET one record into klass's replica. The ETag cache is klass's:
-    # Session.find(model_class: User) caches under User.
-    def self.__fetch_record(path, klass, conditional, &block)
+    # Session.find(model_class: User) caches under User. An overtaken
+    # response is handled as in __fetch_collection.
+    def self.__fetch_record(path, klass, conditional, retried = false, &block)
       entry = conditional ? klass.__http_cache_entry(path) : nil
       headers = entry ? { "If-None-Match" => entry["etag"] } : nil
       generation = Funicular::DB.mutation_generation
+      writes = klass.__write_count
       HTTP.get(path, headers: headers) do |response|
         if Funicular::DB.stale_generation?(generation)
           block.call(nil, Funicular::DB.stale_response_error) if block
@@ -1433,18 +1455,21 @@ module Funicular
             block.call(instances[0], nil) if block
           elsif conditional
             klass.__forget_http_cache_entry(path)
-            __fetch_record(path, klass, false, &block)
+            __fetch_record(path, klass, false, retried, &block)
           else
             block.call(nil, "unexpected 304 for GET #{path}") if block
           end
         elsif response.error?
           block.call(nil, response.error_message) if block
+        elsif klass.__write_count != writes && !retried
+          __fetch_record(path, klass, false, true, &block)
         else
           data = response.data
-          klass.__write_through_upsert(data)
+          overtaken = klass.__write_count != writes
+          klass.__write_through_upsert(data) unless overtaken
           instance = klass.new(data)
           id = data.is_a?(Hash) ? data["id"] : nil
-          klass.__store_http_cache_entry(path, response, [id])
+          klass.__store_http_cache_entry(path, response, [id]) unless overtaken
           block.call(instance, nil) if block
         end
       end
@@ -1496,6 +1521,7 @@ module Funicular
           end
         else
           klass = model_class || self
+          klass.__note_write
           klass.__write_through_upsert(response.data)
           instance = klass.new(response.data)
           block.call(instance, nil) if block
@@ -1529,9 +1555,18 @@ module Funicular
       HTTP.delete(path) do |response|
         if Funicular::DB.stale_generation?(generation)
           block.call(nil, Funicular::DB.stale_response_error) if block
+        elsif response.status == 404 || response.status == 410
+          # The server has no such row: that is what the DELETE asked
+          # for. A DELETE sent again after the server ran the first one
+          # (its response was lost) gets here, and the replica row must
+          # go too.
+          __note_write
+          __write_through_delete(id) unless id.nil?
+          block.call(true, nil) if block
         elsif response.error?
           block.call(nil, response.error_message) if block
         else
+          __note_write
           __write_through_delete(id) unless id.nil?
           block.call(true, nil) if block
         end
@@ -1591,6 +1626,7 @@ module Funicular
           data = response.data
           # The replica holds the server's row before the callback runs
           # (docs decision 4).
+          self.class.__note_write
           self.class.__write_through_upsert(data)
           # Apply the server's authoritative row (defaults, callbacks and
           # normalizations included) through the codec before reporting

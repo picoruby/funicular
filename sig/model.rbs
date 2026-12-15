@@ -15,6 +15,7 @@ module Funicular
     self.@local_migrations: Array[Hash[Symbol, untyped]]?
     self.@collecting_migrations: bool?
     self.@refresh_mode: Symbol?
+    self.@__write_count: Integer?
     self.@table_name: String?
     self.@associations: Hash[Symbol, Hash[Symbol, untyped]]?
     self.@derived_associations: Hash[Symbol, Hash[Symbol, untyped]]?
@@ -92,6 +93,8 @@ module Funicular
     def self.__write_through_upsert: (untyped attrs) -> void
     def self.__write_through_upsert_all: (untyped rows) -> void
     def self.__write_through_delete: (untyped id) -> void
+    def self.__write_count: () -> Integer
+    def self.__note_write: () -> Integer
     def self.absorb: (Array[untyped]? rows) -> nil
 
     # Unified callback contract (0.5.0): every REST callback is
@@ -120,8 +123,8 @@ module Funicular
     def self.__forget_http_cache_entry: (String path) -> void
     def self.__instances_from_replica: (Array[untyped] ids) -> Array[Model]?
     def self.__log_not_modified: (String path) -> void
-    def self.__fetch_collection: (String path, bool conditional) ?{ (Array[Model]? instances, untyped error) -> void } -> untyped
-    def self.__fetch_record: (String path, singleton(Model) klass, bool conditional) ?{ (Model? instance, untyped error) -> void } -> untyped
+    def self.__fetch_collection: (String path, bool conditional, ?bool retried) ?{ (Array[Model]? instances, untyped error) -> void } -> untyped
+    def self.__fetch_record: (String path, singleton(Model) klass, bool conditional, ?bool retried) ?{ (Model? instance, untyped error) -> void } -> untyped
     def self.__delete_record: (String path, untyped id) ?{ (bool? success, untyped error) -> void } -> untyped
 
     def self.all: (?Hash[untyped, untyped] params, ?endpoint_name: String) ?{ (Array[Model]? instances, untyped error) -> void } -> untyped

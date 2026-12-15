@@ -9,10 +9,16 @@ module Funicular
   module HTTP
     class << self
       # A queued response wins over the fixed $wt_response, so one test
-      # can script a 304 followed by a 200.
+      # can script a 304 followed by a 200. With $wt_hold, the block
+      # waits in $wt_held: the test gives it a response later, after a
+      # write.
       def get(url, headers: nil, &block)
         $wt_calls << ["GET", url]
         $wt_headers << headers
+        if $wt_hold
+          $wt_held << block
+          return
+        end
         response = $wt_queue.empty? ? $wt_response : $wt_queue.shift
         block.call(response) if block
       end
@@ -57,6 +63,8 @@ class RestWriteThroughTest < Picotest::Test
     $wt_calls = []
     $wt_headers = []
     $wt_queue = []
+    $wt_hold = false
+    $wt_held = []
     $wt_response = nil
     $wt_notified = 0
     define_models
@@ -503,5 +511,92 @@ class RestWriteThroughTest < Picotest::Test
     WtBare.find(1) { |s, e| }
     WtBare.find(1) { |s, e| }
     assert_equal([nil, nil, nil, nil], $wt_headers)
+  end
+
+  # ---- a DELETE of a row that the server does not have ----
+
+  def test_destroy_with_404_or_410_deletes_the_replica_row
+    Funicular::DB.replica_upsert($wt_db, WtPost, { "id" => 4, "title" => "x" })
+    Funicular::DB.replica_upsert($wt_db, WtPost, { "id" => 5, "title" => "y" })
+    $wt_response = Funicular::HTTP::Response.new(404, nil)
+    got = nil
+    WtPost.destroy(4) { |ok_flag, error| got = [ok_flag, error] }
+    assert_equal([true, nil], got)
+    $wt_response = Funicular::HTTP::Response.new(410, nil)
+    WtPost.destroy(5) { |ok_flag, error| got = [ok_flag, error] }
+    assert_equal([true, nil], got)
+    assert_equal(0, $wt_db.execute("SELECT COUNT(*) FROM wt_posts")[0][0])
+  end
+
+  def test_destroy_with_another_error_keeps_the_replica_row
+    Funicular::DB.replica_upsert($wt_db, WtPost, { "id" => 4, "title" => "x" })
+    $wt_response = Funicular::HTTP::Response.new(0, { "error" => "network error" })
+    got = nil
+    WtPost.destroy(4) { |ok_flag, error| got = ok_flag }
+    assert_nil(got)
+    assert_equal(1, $wt_db.execute("SELECT COUNT(*) FROM wt_posts")[0][0])
+  end
+
+  # ---- a GET that a write overtook ----
+
+  def test_an_index_that_a_destroy_overtook_is_sent_again
+    Funicular::DB.replica_upsert($wt_db, WtPost, { "id" => 1, "title" => "a" })
+    Funicular::DB.replica_upsert($wt_db, WtPost, { "id" => 2, "title" => "b" })
+    $wt_hold = true
+    got = nil
+    WtPost.all { |posts, error| got = posts }
+    $wt_hold = false
+    $wt_response = ok(nil)
+    WtPost.destroy(2) { |ok_flag, error| }
+    # The second GET gets the index after the DELETE.
+    $wt_response = tagged([{ "id" => 1, "title" => "a" }], "\"v2\"")
+    $wt_held[0].call(tagged([{ "id" => 1, "title" => "a" }, { "id" => 2, "title" => "b" }], "\"v1\""))
+    assert_equal(["GET", "DELETE", "GET"], $wt_calls.map { |c| c[0] })
+    assert_nil($wt_headers[1])
+    assert_equal([1], got.map { |p| p.id })
+    assert_equal([[1]], $wt_db.execute("SELECT id FROM wt_posts"))
+    assert_equal({ "etag" => "\"v2\"", "ids" => [1] },
+      JSON.parse(Funicular::DB.read_meta($wt_db, "http:wt_posts:/wt_posts")))
+  end
+
+  def test_a_find_that_an_update_overtook_is_sent_again
+    $wt_hold = true
+    got = nil
+    WtPost.find(9) { |post, error| got = post }
+    $wt_hold = false
+    post = WtPost.new({ "id" => 9, "title" => "old" })
+    $wt_response = ok({ "id" => 9, "title" => "new" })
+    post.update(title: "new") { |p, e| }
+    $wt_held[0].call(ok({ "id" => 9, "title" => "old" }))
+    assert_equal(2, $wt_calls.count { |c| c[0] == "GET" })
+    assert_equal("new", got.title)
+    assert_equal([["new"]], $wt_db.execute("SELECT title FROM wt_posts WHERE id = 9"))
+  end
+
+  def test_a_get_overtaken_twice_goes_to_the_block_only
+    Funicular::DB.replica_upsert($wt_db, WtPost, { "id" => 1, "title" => "a" })
+    Funicular::DB.replica_upsert($wt_db, WtPost, { "id" => 2, "title" => "b" })
+    $wt_hold = true
+    got = nil
+    WtPost.all { |posts, error| got = posts }
+    $wt_response = ok(nil)
+    WtPost.destroy(2) { |ok_flag, error| }
+    # The first response starts the second GET, which waits too.
+    $wt_held[0].call(tagged([{ "id" => 1, "title" => "a" }, { "id" => 2, "title" => "b" }], "\"v1\""))
+    WtPost.destroy(1) { |ok_flag, error| }
+    $wt_held[1].call(tagged([{ "id" => 1, "title" => "a" }], "\"v2\""))
+    assert_equal(2, $wt_calls.count { |c| c[0] == "GET" })
+    assert_equal([1], got.map { |p| p.id })
+    assert_equal(0, $wt_db.execute("SELECT COUNT(*) FROM wt_posts")[0][0])
+    assert_nil(Funicular::DB.read_meta($wt_db, "http:wt_posts:/wt_posts"))
+  end
+
+  def test_a_get_with_no_write_meanwhile_is_sent_once
+    $wt_hold = true
+    WtPost.all { |posts, error| }
+    $wt_hold = false
+    $wt_held[0].call(ok([{ "id" => 1, "title" => "a" }]))
+    assert_equal(1, $wt_calls.size)
+    assert_equal(1, $wt_db.execute("SELECT COUNT(*) FROM wt_posts")[0][0])
   end
 end

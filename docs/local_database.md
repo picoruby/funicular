@@ -277,6 +277,14 @@ unconditional, so a 304 never returns a value that its path did not send.
 A `NULL` that gets a value is not a replacement: an index summary and a show
 detail fill one row, and their entries stay.
 
+A fetch writes the rows that it gets, and it never deletes a row. A row
+that the server deletes in another way (another user, a job) thus stays in
+the replica. `Model.local` and `watch` can show such a row. The model cannot
+delete it from an index response: a row that the index does not list can be
+on another page or outside a filter. When a list must match the server, use
+the instances that `all` gives to its callback. Those come from the
+response.
+
 The axis exists because it has a future: `refresh :auto`
 (stale-while-revalidate against an authoritative index endpoint) and
 `refresh :live` (ActionCable-pushed replication) are planned as drop-in
@@ -648,6 +656,20 @@ included. The replica is updated BEFORE your callback runs: inside the
 callback, `Post.local.find(post.id)` already sees the applied row. There is
 no local-write API for replica models in v1; optimistic local writes are a
 possible future layer.
+
+A `destroy` that gets 404 or 410 is a success. The server does not have the
+row, and that is the state that the DELETE asks for. The model deletes the
+replica row, and the callback gets `true`. This applies to a DELETE that
+the app sends again because the response of the first one was lost.
+
+A write can overtake a GET. The GET leaves, then a `create`, `update` or
+`destroy` of the same model completes, and then the GET response arrives.
+The rows of that response can be older than the write. The response can
+also contain a row that the write deleted. The model does not put such a
+response into the replica. It sends the GET once more, and the callback
+gets the second response. When a write overtakes the second GET too, the
+callback gets that response, and the replica keeps the result of the
+writes.
 
 A fetched row writes only the attributes it carries. A resource usually has
 more than one representation (an index summary without the body, a show
