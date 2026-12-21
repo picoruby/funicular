@@ -416,7 +416,9 @@ with `Funicular::Cable`).
 `lib/funicular/vendor/`:
 
 - `vendor/picoruby/dist/` -- production runtime build
-- `vendor/picoruby/debug/` -- development runtime build (debug symbols)
+- `vendor/picoruby/debug/` -- development runtime build (debug symbols), and
+  `irb-gems.json`: the Ruby files of IRB and its gems, which `binding.irb`
+  fetches from beside `picoruby.js`
 - `vendor/mrbc/` -- the mruby compiler (run through Node.js)
 
 It also copies the runtime for the DOM-backed Node.js tests from

@@ -45,6 +45,10 @@ task :copy_wasm do
 
   picoruby_version = JSON.parse(File.read(File.join(picoruby_src, "package.json"))).fetch("version")
   picoruby_files = %w[picoruby.wasm picoruby.js init.iife.js]
+  # binding.irb of the debug build fetches the Ruby files of IRB and its
+  # gems from irb-gems.json beside picoruby.js (`rake wasm:irb_gems` of
+  # the picoruby checkout makes it; `rake wasm:build_debug` runs that task)
+  debug_files = %w[irb-gems.json]
 
   %w[dist debug].each do |variant|
     src = File.join(picoruby_src, variant)
@@ -53,7 +57,8 @@ task :copy_wasm do
 
     FileUtils.rm_rf(dst)
     FileUtils.mkdir_p(dst)
-    picoruby_files.each do |fname|
+    files = variant == "debug" ? picoruby_files + debug_files : picoruby_files
+    files.each do |fname|
       src_file = File.join(src, fname)
       abort "Missing file: #{src_file}" unless File.exist?(src_file)
       # FileUtils.copy_file follows symlinks, so debug/init.iife.js

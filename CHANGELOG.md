@@ -161,6 +161,14 @@
 
 ### Added
 
+- `binding.irb` in the code of the application starts IRB of CRuby in the
+  terminal of the PicoRuby debugger (the DevTools extension 0.3.0 or
+  later), in development. The gem carries `irb-gems.json`, the Ruby files
+  of IRB and its gems (5.8 MB), beside the debug build:
+  `rake funicular:install:wasm` puts it in `public/picoruby/debug/`, and the
+  first `binding.irb` of a page fetches it. Call `binding.irb` in an event
+  handler or in a method that it calls. A handler with `sync: true` cannot
+  wait.
 - `router.error_page(MyErrorPage)` sets the component that takes the place
   of a page that raised. It gets the props `error`, `place` (the component
   and the phase, `"CellPicker (render)"`), `location` and `retry` (a Proc

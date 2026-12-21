@@ -1,3 +1,4 @@
+class AbstractMethodError ScriptError
 class ArgumentError StandardError
 class Array Object
 class Base16 Object
@@ -9,6 +10,7 @@ module CRC
 class Class Module
 module Comparable
 module DFU
+module DRb
 class Data Object
 class Dir Object
 class ENVClass Object
@@ -44,6 +46,7 @@ class LoadError StandardError
 class LocalJumpError StandardError
 module MIDIBASE
 module Machine
+class Markdown Object
 module Marshal
 class MatchData Object
 module Math
