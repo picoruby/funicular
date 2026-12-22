@@ -690,6 +690,175 @@ class ComponentPatchTest < Picotest::Test
     assert_equal("broken layout", raised ? raised.message : nil)
   end
 
+  # --- an exception below the page after its mount ------------------------
+
+  def define_later_components
+    return if Object.const_defined?(:CptLaterPage)
+
+    Object.const_set(:CptLaterChild, Class.new(Funicular::Component))
+    CptLaterChild.class_eval do
+      def render
+        raise "later broken" if props[:broken]
+        span(id: "later-child") { "child" }
+      end
+    end
+
+    # The child raises when the state of the page says so.
+    Object.const_set(:CptLaterPage, Class.new(Funicular::Component))
+    CptLaterPage.class_eval do
+      def initialize_state
+        { broken: false }
+      end
+
+      def render
+        div(id: "later") { component(CptLaterChild, broken: state[:broken]) }
+      end
+    end
+
+    Object.const_set(:CptGuardedLaterPage, Class.new(Funicular::Component))
+    CptGuardedLaterPage.class_eval do
+      def initialize_state
+        { broken: false }
+      end
+
+      def render
+        div(id: "guarded") do
+          component(Funicular::ErrorBoundary,
+                    fallback: ->(h, _error) { h.span(id: "fallback") { "fallback" } }) do
+            component(CptLaterChild, broken: state[:broken])
+          end
+        end
+      end
+    end
+
+    # The exception comes up in the mount itself.
+    Object.const_set(:CptEarlyPage, Class.new(Funicular::Component))
+    CptEarlyPage.class_eval do
+      def initialize_state
+        { broken: false }
+      end
+
+      def component_mounted
+        patch(broken: true)
+      end
+
+      def render
+        div(id: "early") { component(CptLaterChild, broken: state[:broken]) }
+      end
+    end
+  end
+
+  def test_a_patch_after_the_mount_shows_the_error_page_under_the_layout
+    define_later_components
+    lines, raised = with_error_router do |router|
+      router.layout(CptShell) do
+        router.get("/later", to: CptLaterPage)
+        router.get("/good", to: CptGoodPage)
+      end
+      router.navigate("/later")
+      assert_equal("child", text_of("later-child"))
+
+      # A patch from an event handler or a callback, after the mount.
+      router.current_component.patch(broken: true)
+      assert_equal("later broken", router.page_error.message)
+      assert_equal("shell", text_of("shell"))
+      text = body_text
+      assert_equal(true, text.include?("RuntimeError in CptLaterChild (render)"))
+      assert_equal(true, text.include?("Page: /later"))
+
+      # The next page takes the place of the error page, and a patch
+      # after its mount goes to the error page as well.
+      router.navigate("/good")
+      assert_equal(nil, router.page_error)
+      router.navigate("/later")
+      router.current_component.patch(broken: true)
+      assert_equal("later broken", router.page_error.message)
+    end
+    assert_equal(nil, raised)
+    assert_equal(["[Funicular] CptLaterChild (render) raised RuntimeError: later broken",
+                  "[Funicular] CptLaterChild (render) raised RuntimeError: later broken"], lines)
+  end
+
+  def test_a_patch_after_the_mount_shows_the_error_page_of_a_bare_page
+    define_later_components
+    lines, raised = with_error_router do |router|
+      router.get("/later", to: CptLaterPage)
+      router.navigate("/later")
+      page = router.current_component
+      page.patch(broken: true)
+      assert_equal("later broken", router.page_error.message)
+      assert_equal(false, page.mounted)
+      assert_equal(true, body_text.include?("RuntimeError in CptLaterChild (render)"))
+    end
+    assert_equal(nil, raised)
+    assert_equal(["[Funicular] CptLaterChild (render) raised RuntimeError: later broken"], lines)
+  end
+
+  def test_an_error_boundary_in_the_page_takes_the_exception_first
+    define_later_components
+    lines, raised = with_error_router do |router|
+      router.layout(CptShell) do
+        router.get("/guarded", to: CptGuardedLaterPage)
+      end
+      router.navigate("/guarded")
+      router.current_component.patch(broken: true)
+      assert_equal(nil, router.page_error)
+      assert_equal("fallback", text_of("fallback"))
+      assert_equal("shell", text_of("shell"))
+    end
+    assert_equal(nil, raised)
+    assert_equal(["[Funicular] CptLaterChild (render) raised RuntimeError: later broken"], lines)
+  end
+
+  def test_a_layout_that_raises_after_its_mount_shows_the_error_page
+    define_later_components
+    unless Object.const_defined?(:CptToggleShell)
+      Object.const_set(:CptToggleShell, Class.new(Funicular::Component))
+      CptToggleShell.class_eval do
+        def initialize_state
+          { broken: false }
+        end
+
+        def render
+          raise "shell broken" if state[:broken]
+          div do
+            h1(id: "shell") { "shell" }
+            outlet
+          end
+        end
+      end
+    end
+    lines, raised = with_error_router do |router|
+      router.layout(CptToggleShell) do
+        router.get("/later", to: CptLaterPage)
+      end
+      router.navigate("/later")
+      router.instance_variable_get(:@layout_root).patch(broken: true)
+      assert_equal("shell broken", router.page_error.message)
+      # The layouts mount again, with the error page in the place of the page.
+      assert_equal("shell", text_of("shell"))
+      assert_equal(true, body_text.include?("RuntimeError in CptToggleShell (update)"))
+    end
+    assert_equal(nil, raised)
+    assert_equal(["[Funicular] CptToggleShell (update) raised RuntimeError: shell broken"], lines)
+  end
+
+  # The router mounts the page: its own rescue takes the exception, as
+  # before (the boundary of the page is off then).
+  def test_an_exception_in_the_mount_goes_the_way_of_the_mount
+    define_later_components
+    lines, raised = with_error_router do |router|
+      router.layout(CptShell) do
+        router.get("/early", to: CptEarlyPage)
+      end
+      router.navigate("/early")
+      assert_equal("later broken", router.page_error.message)
+      assert_equal("shell", text_of("shell"))
+    end
+    assert_equal(nil, raised)
+    assert_equal(["[Funicular] CptLaterChild (render) raised RuntimeError: later broken"], lines)
+  end
+
   # --- a path that no route matches ---------------------------------------
 
   def define_not_found_components

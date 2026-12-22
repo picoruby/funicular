@@ -273,8 +273,13 @@ module Funicular
           # on the console first: a swallowed typo in a response
           # handler otherwise just freezes the page in its loading
           # state.
+          # A component that raised in the callback (a render of a patch)
+          # reported the exception already, with its own name: one
+          # exception is one line on the console.
           if settled
-            Funicular.report_error("the callback of #{method} #{url}", e)
+            unless Funicular.component_error_place(e)
+              Funicular.report_error("the callback of #{method} #{url}", e)
+            end
             raise e
           end
           settled = true

@@ -12,8 +12,41 @@ module Funicular
     # is in its place. nil when the page is there.
     attr_reader :page_error
 
+    # The boundary around the page that the router mounted (around the
+    # outermost layout, when the route has layouts). After the mount, an
+    # exception of a render or a hook below it puts the error page in the
+    # place of the page, as an exception of the mount does: a patch that
+    # an event handler, a timer or a callback started is the same as the
+    # first render. An ErrorBoundary nearer to the component that raised
+    # takes the exception first.
+    #
+    # The boundary is off while the router mounts or patches the page
+    # itself: the router has its own rescue there.
+    class PageBoundary
+      def initialize(router)
+        @router = router
+        @on = false
+      end
+
+      def on
+        @on = true
+      end
+
+      def off
+        @on = false
+      end
+
+      # True when the error page is there (Component#hand_to_error_boundary).
+      def show_error(error, error_info = nil)
+        return false unless @on
+        @on = false
+        @router.show_page_error(self, error)
+      end
+    end
+
     def initialize(container)
       @page_error = nil
+      @page_boundary = nil
       @error_page_class = nil
       @not_found_class = nil
       @not_found_layouts = [] #: Array[singleton(Component)]
@@ -265,6 +298,26 @@ module Funicular
       search == "?" ? "" : search
     end
 
+    # The page (or its layouts) raised after its mount, and the
+    # PageBoundary around it took the exception: the error page takes the
+    # place of the page. The exception is reported already, with its
+    # component. False when the boundary is not the one of the page that
+    # is there (a page that the router left), or when the error page is
+    # there already: the component that raised raises to its caller.
+    def show_page_error(boundary, error)
+      return false unless @page_boundary.equal?(boundary)
+      return false if @page_error
+      layouts = @current_layouts
+      if layouts.empty?
+        page = @current_component
+        page.unmount if page && page.mounted
+        mount_error_page(error)
+      else
+        mount_layouts_with_error_page(error, layouts)
+      end
+      true
+    end
+
     private
 
     # The params of a page: the query, then the values of the path. A
@@ -320,6 +373,8 @@ module Funicular
       @current_search = search
       @current_component = component_class.new(params)
       @current_component.runtime = @runtime
+      boundary = new_page_boundary
+      @current_component.error_boundary = boundary
       # @type ivar @current_component: Funicular::Component
 
       server_root = hydrate_now ? Funicular.first_element_child(@container) : nil
@@ -328,6 +383,7 @@ module Funicular
         begin
           @current_component.seed_state(Funicular.window_state)
           @current_component.hydrate(server_root)
+          boundary.on
           return
         rescue => e
           # Server/client disagreed: discard server DOM and render fresh.
@@ -335,14 +391,24 @@ module Funicular
           @container[:innerHTML] = ''
           @current_component = component_class.new(params)
           @current_component.runtime = @runtime
+          @current_component.error_boundary = boundary
         end
       end
 
       begin
         @current_component.mount(@container)
+        boundary.on
       rescue => e
         mount_error_page(e)
       end
+    end
+
+    # A boundary for the page (or the outermost layout) that the router
+    # mounts now. It is off until the mount is done.
+    def new_page_boundary
+      boundary = PageBoundary.new(self)
+      @page_boundary = boundary
+      boundary
     end
 
     # The page raised in its render or its mount: the error page takes
@@ -409,13 +475,19 @@ module Funicular
 
       begin
         if layout_root && reusable
+          # The chain stays, and so does its boundary.
+          boundary = @page_boundary
+          boundary&.off
           layout_root.patch(__route__: "#{path}#{search}")
         else
           layout_root = layouts.first.new
           layout_root.runtime = @runtime
+          boundary = new_page_boundary
+          layout_root.error_boundary = boundary
           @layout_root = layout_root
           layout_root.mount(@container)
         end
+        boundary&.on
       rescue => e
         # The second failure is one of a layout or of the error page:
         # nothing is left to show.
@@ -439,8 +511,14 @@ module Funicular
       @container[:innerHTML] = ''
       layout_root = layouts.first.new
       layout_root.runtime = @runtime
+      # The chain gets a boundary for the next page under the same
+      # layout: while the error page is there, the boundary takes
+      # nothing (show_page_error).
+      boundary = new_page_boundary
+      layout_root.error_boundary = boundary
       @layout_root = layout_root
       layout_root.mount(@container)
+      boundary.on
     end
 
     def find_component_instance(vnode, component_class)
@@ -456,6 +534,8 @@ module Funicular
 
     # Unmount current component
     def unmount_current_component
+      @page_boundary&.off
+      @page_boundary = nil
       @current_component&.unmount
       @current_component = nil
       @layout_root&.unmount

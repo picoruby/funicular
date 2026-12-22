@@ -1,6 +1,10 @@
 module Funicular
   VERSION: String
 
+  # What takes the exception of a component after the first render: an
+  # ErrorBoundary, or the boundary of the router around the page.
+  type boundary_t = ErrorBoundary | Router::PageBoundary
+
   self.@server: bool
   self.@form_builder_config: Hash[Symbol, String]?
 
@@ -23,9 +27,9 @@ module Funicular
 
   def self.component_error_place: (StandardError error) -> String?
   self.@noted_boundary_error: StandardError?
-  self.@noted_boundary: ErrorBoundary?
-  def self.note_error_boundary: (StandardError error, ErrorBoundary? boundary) -> nil
-  def self.error_boundary_of: (StandardError error) -> ErrorBoundary?
+  self.@noted_boundary: boundary_t?
+  def self.note_error_boundary: (StandardError error, boundary_t? boundary) -> nil
+  def self.error_boundary_of: (StandardError error) -> boundary_t?
 
   def self.report_error: (String context, StandardError error) -> nil
   def self.report_component_error: (untyped component_class, String phase, StandardError error) -> nil

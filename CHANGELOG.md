@@ -87,6 +87,13 @@
   screen. The router puts an error page in its place, and the layouts stay
   (see `router.error_page` below). An exception of a layout still stops
   the application.
+- The same holds after the mount. A render or a hook of the page, of a
+  component in it or of its layouts that raises in a later update (a
+  patch from an event handler, a timer, a Cable message or the callback
+  of a request) puts the error page in the place of the page. The router gives the page a boundary of its own, so
+  an `ErrorBoundary` in the page takes the exception first. An exception
+  of the code of an event handler itself is not caught, as with an
+  `ErrorBoundary`.
 - A path that no route matches shows a not-found page, and the console
   gets `[Funicular] No route matches /path` as an error. The router did
   nothing for such a path: a direct visit left an empty screen, and a
@@ -334,6 +341,9 @@
 
 ### Fixed
 
+- An exception of a render in the callback of a request is one line on
+  the console. The component that raised reported it, and then the
+  callback reported it again as `the callback of GET /path raised ...`.
 - A GET of a replica model (`all`, `find`) that a write of the same model
   overtook does not go into the replica. The GET is sent once more. Such a
   response put rows older than the write into the replica: an index that

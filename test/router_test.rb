@@ -119,7 +119,7 @@ class RouterTest < Picotest::Test
 
   # A page that records what the router does with it.
   class FakePage
-    attr_accessor :runtime, :props, :mounted
+    attr_accessor :runtime, :props, :mounted, :error_boundary
     attr_reader :patched
 
     def self.made
@@ -309,7 +309,7 @@ class RouterTest < Picotest::Test
   # Stand-in for a mounted layout root: records patch calls and lets the
   # test flip the mid-render flag that Component#patch would set.
   class FakeLayoutRoot
-    attr_accessor :runtime, :mounted, :updating
+    attr_accessor :runtime, :mounted, :updating, :error_boundary
     # vdom: Router#current_component looks for the page in it (nil here).
     attr_reader :patched, :unmounted, :vdom
 

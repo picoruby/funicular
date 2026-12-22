@@ -12,7 +12,21 @@ module Funicular
     attr_reader url_helpers: Module
     attr_reader route_helpers: untyped
 
+    class PageBoundary
+      @router: Router
+      @on: bool
+
+      def initialize: (Router router) -> void
+      def on: () -> bool
+      def off: () -> bool
+      def show_error: (StandardError error, ?Hash[Symbol, untyped]? error_info) -> bool
+    end
+
+    @page_boundary: PageBoundary?
+
     def initialize: (JS::Element? container) -> void
+    def show_page_error: (PageBoundary boundary, StandardError error) -> bool
+    private def new_page_boundary: () -> PageBoundary
     def get: (String path, to: singleton(Component), ?as: String?, ?constraints: route_constraints_t?) -> void
     def post: (String path, to: singleton(Component), ?as: String?, ?constraints: route_constraints_t?) -> void
     def put: (String path, to: singleton(Component), ?as: String?, ?constraints: route_constraints_t?) -> void

@@ -240,4 +240,57 @@ class HttpFormTest < Picotest::Test
   def test_mount_is_kept_and_does_nothing
     assert_equal(nil, Funicular::FileUpload.mount)
   end
+
+  # --- an exception of the callback on the console -----------------------
+
+  # Stands in for $stderr and keeps what it gets.
+  class StderrSpy
+    attr_reader :lines
+
+    def initialize
+      @lines = []
+    end
+
+    def puts(line)
+      @lines << line
+      nil
+    end
+  end
+
+  def callback_raises(error)
+    stderr = $stderr
+    spy = StderrSpy.new
+    $stderr = spy
+    raised = nil
+    begin
+      Funicular::HTTP.get("/item") { |_response| raise error }
+    rescue => e
+      raised = e
+    end
+    [spy.lines, raised]
+  ensure
+    $stderr = stderr
+  end
+
+  def test_an_exception_of_the_callback_is_one_line_on_the_console
+    error = RuntimeError.new("callback broken")
+    lines, raised = callback_raises(error)
+    assert_equal(true, raised.equal?(error))
+    assert_equal(["[Funicular] the callback of GET /item raised RuntimeError: callback broken"], lines)
+  end
+
+  def test_an_exception_that_a_component_reported_is_not_reported_again
+    error = RuntimeError.new("render broken")
+    stderr = $stderr
+    $stderr = StderrSpy.new
+    begin
+      # A render in the callback raised, and its component said so.
+      Funicular.report_component_error(HttpFormTest, "render", error)
+    ensure
+      $stderr = stderr
+    end
+    lines, raised = callback_raises(error)
+    assert_equal(true, raised.equal?(error))
+    assert_equal([], lines)
+  end
 end
