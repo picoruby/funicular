@@ -843,6 +843,71 @@ class ComponentPatchTest < Picotest::Test
     assert_equal(["[Funicular] CptToggleShell (update) raised RuntimeError: shell broken"], lines)
   end
 
+  # A preserved child renders again with the new props of its parent in
+  # the diff, not in a mount of its own.
+  def define_preserved_components
+    define_later_components
+    return if Object.const_defined?(:CptPreservedPage)
+
+    Object.const_set(:CptPreservedPage, Class.new(Funicular::Component))
+    CptPreservedPage.class_eval do
+      def initialize_state
+        { broken: false }
+      end
+
+      def render
+        div(id: "preserved") do
+          component(CptLaterChild, key: "c", preserve: true, broken: state[:broken])
+        end
+      end
+    end
+
+    Object.const_set(:CptGuardedPreservedPage, Class.new(Funicular::Component))
+    CptGuardedPreservedPage.class_eval do
+      def initialize_state
+        { broken: false }
+      end
+
+      def render
+        div(id: "guarded-preserved") do
+          h1(id: "page-title") { "page" }
+          component(Funicular::ErrorBoundary, key: "b", preserve: true,
+                    fallback: ->(h, _error) { h.span(id: "fallback") { "fallback" } }) do
+            component(CptLaterChild, key: "c", preserve: true, broken: state[:broken])
+          end
+        end
+      end
+    end
+  end
+
+  def test_a_preserved_child_that_raises_is_named_on_the_error_page
+    define_preserved_components
+    lines, raised = with_error_router do |router|
+      router.get("/preserved", to: CptPreservedPage)
+      router.navigate("/preserved")
+      assert_equal("child", text_of("later-child"))
+      router.current_component.patch(broken: true)
+      assert_equal("later broken", router.page_error.message)
+      assert_equal(true, body_text.include?("RuntimeError in CptLaterChild (render)"))
+    end
+    assert_equal(nil, raised)
+    assert_equal(["[Funicular] CptLaterChild (render) raised RuntimeError: later broken"], lines)
+  end
+
+  def test_a_preserved_boundary_takes_the_exception_of_a_preserved_child
+    define_preserved_components
+    lines, raised = with_error_router do |router|
+      router.get("/guarded-preserved", to: CptGuardedPreservedPage)
+      router.navigate("/guarded-preserved")
+      router.current_component.patch(broken: true)
+      assert_equal(nil, router.page_error)
+      assert_equal("fallback", text_of("fallback"))
+      assert_equal("page", text_of("page-title"))
+    end
+    assert_equal(nil, raised)
+    assert_equal(["[Funicular] CptLaterChild (render) raised RuntimeError: later broken"], lines)
+  end
+
   # The router mounts the page: its own rescue takes the exception, as
   # before (the boundary of the page is off then).
   def test_an_exception_in_the_mount_goes_the_way_of_the_mount

@@ -255,7 +255,17 @@ module Funicular
         old_internal_vdom = instance.vdom
         instance.props = new_node.props
         instance.children = new_node.children
-        new_internal_vdom = instance.build_vdom
+        begin
+          new_internal_vdom = instance.build_vdom
+        rescue => e
+          # As for a new component (VDOM::Renderer#render_component): the
+          # console names this component, and the patch of the parent
+          # hands the exception to the boundary around this component,
+          # not to the one around the parent.
+          Funicular.report_component_error(instance.class, "render", e)
+          Funicular.note_error_boundary(e, instance.error_boundary) unless Funicular.error_boundary_of(e)
+          raise e
+        end
         internal_patches = diff(old_internal_vdom, new_internal_vdom)
 
         # Return a special patch that instructs the patcher to re-bind events

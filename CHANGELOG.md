@@ -348,6 +348,12 @@
   `development`. In production, the error page showed the exception to
   the user, and every other `Funicular.env.development?` branch took its
   development side. The compiler now gives this file first.
+- A `preserve: true` child that raises in its render, when its parent
+  patches, is named on the console and on the error page as
+  `Child (render)`. The parent was named (`Parent (update)`). The nearest
+  `ErrorBoundary` around the child takes the exception. The exception
+  skipped a `preserve: true` boundary, and the page went to the error
+  page.
 - An exception of a render in the callback of a request is one line on
   the console. The component that raised reported it, and then the
   callback reported it again as `the callback of GET /path raised ...`.
