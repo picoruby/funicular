@@ -1404,6 +1404,36 @@ class ComponentPatchTest < Picotest::Test
     assert_equal(["[Funicular] EbInner (update) raised RuntimeError: inner broken"], lines)
   end
 
+  def test_an_exception_of_a_handler_is_one_line_and_the_page_stays
+    unless Object.const_defined?(:CptRaisingButton)
+      Object.const_set(:CptRaisingButton, Class.new(Funicular::Component))
+      CptRaisingButton.class_eval do
+        def initialize_state
+          { clicks: 0 }
+        end
+
+        def render
+          button(id: "raising", onclick: -> {
+            patch(clicks: state[:clicks] + 1)
+            raise "handler broken"
+          }) { "clicks #{state[:clicks]}" }
+        end
+      end
+    end
+    component = mount(CptRaisingButton)
+    lines, raised = stderr_of do
+      click("raising")
+      click("raising")
+    end
+    assert_equal(nil, raised)
+    # The JS bridge writes no "Callback <id>: ..." line after it, and the
+    # handler runs for the next click.
+    assert_equal(["[Funicular] CptRaisingButton(proc) (onclick) raised RuntimeError: handler broken",
+                  "[Funicular] CptRaisingButton(proc) (onclick) raised RuntimeError: handler broken"], lines)
+    assert_equal("clicks 2", text_of("raising"))
+    component.unmount
+  end
+
   # The handler runs as a task of its own: give it time to end.
   def click(id)
     JS.global.eval("document.getElementById('#{id}').dispatchEvent(new Event('click'))")

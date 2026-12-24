@@ -354,9 +354,16 @@
   `ErrorBoundary` around the child takes the exception. The exception
   skipped a `preserve: true` boundary, and the page went to the error
   page.
-- An exception of a render in the callback of a request is one line on
-  the console. The component that raised reported it, and then the
-  callback reported it again as `the callback of GET /path raised ...`.
+- One exception is one line on the console, at the first place that
+  reports it. The callback of a request, the event handler that started
+  the request, and the mount of a component that waited for it each
+  wrote a line of their own: 2 or 3 lines for one exception.
+  - An event handler does not raise the exception again after its line.
+    The JS bridge wrote it once more as `Callback <id>: ...`, with no
+    component. The page stays, and the next event runs, as before.
+  - The `place` prop of the error page is the place of that line. For
+    an exception of the code of a callback, also one that
+    `component_mounted` waited for, it is `the callback of GET /path`.
 - A GET of a replica model (`all`, `find`) that a write of the same model
   overtook does not go into the replica. The GET is sent once more. Such a
   response put rows older than the write into the replica: an index that

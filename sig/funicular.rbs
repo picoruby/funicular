@@ -22,10 +22,10 @@ module Funicular
   def self.has_ssr_state?: () -> bool
   def self.first_element_child: (JS::Element container_element) -> JS::Element?
 
-  self.@reported_component_error: StandardError?
-  self.@reported_component_place: String?
+  self.@reported_error: StandardError?
+  self.@reported_place: String?
 
-  def self.component_error_place: (StandardError error) -> String?
+  def self.error_place: (StandardError error) -> String?
   self.@noted_boundary_error: StandardError?
   self.@noted_boundary: boundary_t?
   def self.note_error_boundary: (StandardError error, boundary_t? boundary) -> nil

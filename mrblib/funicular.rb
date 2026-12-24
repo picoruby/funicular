@@ -115,21 +115,24 @@ module Funicular
   # the standard error of the runtime, which a browser shows with
   # console.error: a tool that collects errors finds it there, and does
   # not find a line of puts (console.log). Never raises itself.
+  #
+  # An exception is reported one time, at the first place that reports
+  # it: the exception goes on through the callers (the parents of a
+  # component, the callback of a request, an event handler), and each of
+  # them comes here. One exception is one line on the console.
   def self.report_error(context, error)
+    return nil if @reported_error.equal?(error)
+    @reported_error = error
+    @reported_place = context
     $stderr.puts "[Funicular] #{context} raised #{error.class}: #{error.message}"
     nil
   rescue
     nil
   end
 
-  # Report the component in which an exception came up. The exception
-  # goes on through the mount or the update of each parent, and every one
-  # of them comes here: the innermost component is the one to name, so an
-  # exception is reported one time.
+  # Report the component in which an exception came up. The innermost
+  # component reports first, so it is the one that the line names.
   def self.report_component_error(component_class, phase, error)
-    return nil if @reported_component_error.equal?(error)
-    @reported_component_error = error
-    @reported_component_place = "#{component_class} (#{phase})"
     report_error("#{component_class} (#{phase})", error)
   end
 
@@ -147,10 +150,11 @@ module Funicular
     @noted_boundary_error.equal?(error) ? @noted_boundary : nil
   end
 
-  # "CellPicker (render)": the component and the phase in which +error+
-  # came up. nil for an exception that no component reported.
-  def self.component_error_place(error)
-    @reported_component_error.equal?(error) ? @reported_component_place : nil
+  # The place that reported +error+: the component and the phase,
+  # "CellPicker (render)", or another place, "the callback of GET /api/x".
+  # nil for an exception that nothing reported.
+  def self.error_place(error)
+    @reported_error.equal?(error) ? @reported_place : nil
   end
 
   # The schema boot barrier (docs decisions 6/19).

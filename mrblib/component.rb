@@ -867,7 +867,6 @@ module Funicular
             rescue => e
               report_handler_error(event_name, "##{value}", e)
               component_raised(e) if respond_to?(:component_raised)
-              raise e
             end
           end
           result
@@ -885,7 +884,6 @@ module Funicular
             rescue => e
               report_handler_error(event_name, "##{value.name}", e)
               component_raised(e) if respond_to?(:component_raised)
-              raise e
             end
           end
           result
@@ -903,7 +901,6 @@ module Funicular
             rescue => e
               report_handler_error(event_name, "(proc)", e)
               component_raised(e) if respond_to?(:component_raised)
-              raise e
             end
           end
           result
@@ -941,10 +938,10 @@ module Funicular
       end
     end
 
-    # Name the culprit before an event handler error is re-raised into
-    # the JS bridge, where "Callback <id>: ArgumentError: ..." carries no
-    # hint of which component or handler it came from. Never raises
-    # itself.
+    # Report an exception of an event handler with its component and its
+    # handler. The handler does not raise it again: the JS bridge only
+    # writes it once more ("Callback <id>: ..."), with no component. The
+    # page stays, and the next event runs. Never raises itself.
     def report_handler_error(event_name, handler, error)
       Funicular.report_error("#{self.class}#{handler} (on#{event_name})", error)
     end

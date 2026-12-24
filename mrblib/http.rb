@@ -274,12 +274,10 @@ module Funicular
           # handler otherwise just freezes the page in its loading
           # state.
           # A component that raised in the callback (a render of a patch)
-          # reported the exception already, with its own name: one
-          # exception is one line on the console.
+          # reported the exception already, with its own name, and
+          # report_error then writes nothing.
           if settled
-            unless Funicular.component_error_place(e)
-              Funicular.report_error("the callback of #{method} #{url}", e)
-            end
+            Funicular.report_error("the callback of #{method} #{url}", e)
             raise e
           end
           settled = true

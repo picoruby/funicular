@@ -129,7 +129,7 @@ module Funicular
       error = @page_error
       {
         error: error,
-        place: error ? Funicular.component_error_place(error) : nil,
+        place: error ? Funicular.error_place(error) : nil,
         location: current_location,
         retry: -> { retry_page }
       }
