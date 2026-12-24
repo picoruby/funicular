@@ -448,6 +448,28 @@ class CompilerTest < Minitest::Test
     end
   end
 
+  # Funicular.env keeps the first value that it reads, and a file of the
+  # application can read it as it loads: the environment goes first.
+  def test_the_environment_file_goes_to_mrbc_first
+    Dir.mktmpdir do |dir|
+      dir = File.realpath(dir)
+      FileUtils.mkdir_p(File.join(dir, "src", "initializers"))
+      src = File.join(dir, "src", "initializers", "app.rb")
+      File.write(src, "")
+      env = File.join(dir, "src", "out.mrb.env.rb")
+      File.write(env, "")
+      compiler = make_compiler(source_dir: File.join(dir, "src"),
+                               output_file: File.join(dir, "src", "out.mrb"))
+      compiler.instance_variable_set(:@node_command, recording_command(dir))
+      compiler.instance_variable_set(:@source_files, [src])
+      compiler.instance_variable_set(:@env_file, env)
+
+      capture_io { compiler.send(:compile_to_mrb) }
+      argv = File.read(File.join(dir, "argv.txt")).split("\n")
+      assert_equal ["-o", "out.mrb", "out.mrb.env.rb", "initializers/app.rb"], argv[1..]
+    end
+  end
+
   def test_mrbc_runs_in_the_rails_root_when_the_sources_are_below_it
     Dir.mktmpdir do |dir|
       dir = File.realpath(dir)

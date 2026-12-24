@@ -420,7 +420,10 @@ module Funicular
 
     def compile_to_mrb
       all_files = @source_files.dup
-      all_files << @env_file if @env_file
+      # The environment file loads first: a file of the application can
+      # call Funicular.env as it loads (Funicular.start in an initializer),
+      # and Funicular.env keeps the first value that it reads.
+      all_files.unshift(@env_file) if @env_file
       # mrbc gets short paths. Its JavaScript loader copies every
       # argument onto the stack of the wasm, so the absolute paths of a
       # few hundred files alone can overflow it.

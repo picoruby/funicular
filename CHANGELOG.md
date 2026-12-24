@@ -341,6 +341,13 @@
 
 ### Fixed
 
+- `Funicular.env` in the browser is the environment of the Rails server.
+  The compiler gave mrbc the file that sets `ENV['FUNICULAR_ENV']` as the
+  last file. A file of the application that loads before it and calls
+  `Funicular.env` (`Funicular.start` in an initializer) fixed the value to
+  `development`. In production, the error page showed the exception to
+  the user, and every other `Funicular.env.development?` branch took its
+  development side. The compiler now gives this file first.
 - An exception of a render in the callback of a request is one line on
   the console. The component that raised reported it, and then the
   callback reported it again as `the callback of GET /path raised ...`.
