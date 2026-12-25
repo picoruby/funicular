@@ -245,6 +245,12 @@
       router.get '/users',      to: UsersComponent,      as: :users
       router.get '/users/:id',  to: UserDetailComponent, as: :user
 
+      # This page is not at one of the paths above (it is at
+      # /funicular/test_router.html on the demo server), and set_default
+      # works for "/" only. A route for its own path shows the login page
+      # on the first visit instead of "No route matches".
+      router.get JS.global.location.pathname.to_s, to: LoginComponent
+
       router.set_default('/login')
     end
     puts "Router started!"

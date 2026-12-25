@@ -102,8 +102,8 @@
         new_labels = JS::Bridge.to_js(current_data[:labels])
         new_data = JS::Bridge.to_js(current_data[:values])
 
-        puts "update_chart: new_labels type: #{new_labels.type}"
-        puts "update_chart: new_data type: #{new_data.type}"
+        puts "update_chart: new_labels type: #{new_labels.typeof}"
+        puts "update_chart: new_data type: #{new_data.typeof}"
 
         # Update chart data
         @chart[:data][:labels] = new_labels
