@@ -87,11 +87,30 @@ module Funicular
     json = JS.global[:JSON]
     # @type var json: untyped
     json_str = json.stringify(raw)
-    JSON.parse(json_str.to_s)
+    JSON.parse(replace_lone_surrogates(json_str.to_s))
   rescue => e
     puts "[Funicular] Failed to read window state: #{e.message}"
     {}
   end
+
+  # Half of a surrogate pair, which a JavaScript string may hold, is no
+  # character: U+FFFD takes its place. Only such a half comes out of
+  # JSON.stringify as \ud800 to \udfff.
+  def self.replace_lone_surrogates(json)
+    return json unless json.include?("\\ud")
+    result = ""
+    start = 0
+    while pos = json.index("\\", start)
+      result << json[start, pos - start].to_s
+      size = json[pos + 1] == "u" ? 6 : 2
+      escape = json[pos, size].to_s
+      lone = escape.start_with?("\\ud") && "8" <= escape[3].to_s
+      result << (lone ? "\\ufffd" : escape)
+      start = pos + size
+    end
+    result << json[start, json.size - start].to_s
+  end
+  private_class_method :replace_lone_surrogates
 
   # True when the server embedded hydration state on the page.
   def self.has_ssr_state?

@@ -19,6 +19,7 @@ module Funicular
   def self.server?: () -> bool
   def self.server=: (untyped value) -> bool
   def self.window_state: () -> Hash[String, untyped]
+  def self.replace_lone_surrogates: (String json) -> String
   def self.has_ssr_state?: () -> bool
   def self.first_element_child: (JS::Element container_element) -> JS::Element?
 
