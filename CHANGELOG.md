@@ -469,6 +469,9 @@
   by hand) reaches the browser without a restart of the server. The
   middleware drops the fingerprint that Propshaft keeps when the file
   changes.
+- `Funicular.window_state` reads a string that holds half of a surrogate
+  pair, which JavaScript allows. U+FFFD takes the place of the half. The
+  string was invalid UTF-8.
 
 ### Deprecated
 
