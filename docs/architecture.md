@@ -127,7 +127,7 @@ Tag and helper names (75 words: 60 tags and 15 helpers) are reserved inside
 component classes:
 defining one raises `DSLCollisionError` at class-definition time
 (`method_added`) or at first mount (`validate_dsl_conflicts!`, which also
-covers `attr_*` on mruby and included modules). `allow_dsl_override :name`
+covers included modules). `allow_dsl_override :name`
 opts out per class; the shadowed element stays reachable via `tag(:name)`.
 Two caveats are inherent to barewords: `p` builds a `<p>` element (use
 `puts x.inspect` for debugging; non-Hash arguments raise with a hint), and
