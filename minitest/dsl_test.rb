@@ -2,10 +2,7 @@
 
 require "test_helper"
 
-# Bareword component DSL (0.4.0), CRuby/SSR side. Twin of test/dsl_test.rb;
-# the attr_accessor case differs by VM: CRuby fires method_added for attr_*
-# so the collision surfaces at class-definition time, while mruby relies on
-# the mount-time sweep.
+# Bareword component DSL (0.4.0), CRuby/SSR side. Twin of test/dsl_test.rb.
 class DSLTest < Minitest::Test
   def setup
     Funicular::SSR::Runtime.load_framework!
@@ -88,9 +85,7 @@ class DSLTest < Minitest::Test
     end
   end
 
-  def test_attr_accessor_collision_raises_at_class_definition_on_cruby
-    # CRuby fires method_added for attr_*, so this is caught immediately
-    # (on mruby the mount-time sweep catches it instead).
+  def test_attr_accessor_collision_raises_at_class_definition
     assert_raises(Funicular::DSLCollisionError) do
       Class.new(Funicular::Component) do
         attr_accessor :label

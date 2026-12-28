@@ -1,8 +1,6 @@
 # Bareword component DSL (0.4.0): collision detection, render context
 # guard, the p-tag guard, and the styles cleanroom. The CRuby twin is
-# minitest/dsl_test.rb; behaviors that differ between the VMs (attr_*
-# firing method_added on CRuby but not on mruby) are asserted in the
-# suite that observes them.
+# minitest/dsl_test.rb.
 class DSLTest < Picotest::Test
   def test_bareword_render_builds_nested_tree
     klass = Class.new(Funicular::Component) do
@@ -212,18 +210,12 @@ class DSLTest < Picotest::Test
     end
   end
 
-  def test_attr_accessor_collision_is_caught_at_first_build
-    # attr_accessor does not fire method_added on mruby; the mount-time
-    # sweep catches it instead.
-    klass = Class.new(Funicular::Component) do
-      attr_accessor :label
-
-      def render
-        div { "x" }
+  def test_attr_accessor_collision_raises_at_class_definition
+    assert_raise(Funicular::DSLCollisionError) do
+      Class.new(Funicular::Component) do
+        attr_accessor :label
       end
     end
-
-    assert_raise(Funicular::DSLCollisionError) { klass.new.build_vdom }
   end
 
   def test_included_module_collision_is_caught_at_first_build

@@ -78,8 +78,9 @@ module Funicular
     end
 
     # Layer 1: catches `def`, `define_method`, and `alias` in subclasses at
-    # class-definition time. attr_* does not fire this hook on mruby, and
-    # included modules never do; validate_dsl_conflicts! covers those.
+    # class-definition time, and attr_* too: mruby fires this hook for it
+    # since mruby/mruby#8223, as CRuby does. Included modules never fire it;
+    # validate_dsl_conflicts! covers those.
     def self.method_added(name)
       if self != Funicular::Component && Funicular::Tags::RESERVED_DSL[name] && !dsl_overrides.include?(name)
         kind = Funicular::Tags::RESERVED_DSL[name] == :tag ? "<#{name}> tag helper" : "##{name} helper"
@@ -92,7 +93,7 @@ module Funicular
     end
 
     # Layer 2: once per class, sweep methods the method_added hook cannot
-    # see (attr_* on mruby, user-included modules).
+    # see (user-included modules, attr_* on an older mruby).
     def self.validate_dsl_conflicts!
       return if @dsl_validated
       if instance_method(:render).arity != 0
